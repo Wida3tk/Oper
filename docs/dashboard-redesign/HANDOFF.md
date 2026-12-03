@@ -53,12 +53,20 @@
 
 ## Where we stopped (2026-12-03): start here next
 
-- **Live = `main` = `design/phase-0-shell` = `55594d0`.** Last release: the finance role's permissions (see below).
-- **On `feature/sales-targets`, not pushed (pushing releases it):** sales targets per person
-  ([SALES-TARGETS.md](SALES-TARGETS.md)), with the steps to do after the release. Weeks become Sunday to Saturday.
+- **Live = `main` = `67addc2`:** the 1 December features (custom discount, sales note, installment split). They were
+  first deployed straight from another machine and reached GitHub on 2026-12-03.
+- **On `feature/sales-targets`, not pushed (pushing releases it):**
+  - Sales targets per person ([SALES-TARGETS.md](SALES-TARGETS.md)), with the steps to do after the release. Weeks
+    become Sunday to Saturday.
+  - The 1 December features merged in.
+  - The 17 November features restored: editing a contract total, and finance editing programme prices. They were
+    deployed without a commit, and the 1 December deployment erased them from the live site. Editing the total now
+    keeps the parts of a split installment.
+- **Never deploy from a machine with `wrangler deploy`.** Commit and push instead; a push deploys. A direct deployment
+  replaces the whole site with that machine's code, and this has already lost features once.
 - **This repository is public.** Never commit customer data, staff targets, or the pricing and revenue sheets.
-- **Home machine:** the old checkout lost its code and `.git` (last changed 2026-11-20, cause unknown). Work is now in
-  `Documents/ChatGPT/sulukera-operations`, cloned from GitHub.
+- **Home machine:** work is in `Documents/ChatGPT/sulukera-operations`, cloned from GitHub. The old checkout was moved to
+  drive E on 2026-11-20 and is incomplete; don't work or deploy from it.
 - **Done on 2026-10-29:**
   - Phase 4 Finance ([PHASE-4-FINANCE.md](PHASE-4-FINANCE.md)): list, file layout, transfer card, and
     before/after-VAT amounts.

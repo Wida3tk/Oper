@@ -171,6 +171,7 @@ const navGroups: {
     collapsible: true,
     items: [
       ["customers", "قاعدة بيانات العملاء", "customers"],
+      ["programs", "أسعار البرامج", "programs"],
     ],
   },
   {
@@ -692,7 +693,7 @@ function OperationsApp({b2bPortal=false}:{b2bPortal?:boolean}) {
     (["b2b-business", "b2b-partnerships"].includes(id) && has("b2b.view")) ||
     (id === "reports" && has("reports.view")) ||
     (id === "users" && has("users.manage")) ||
-    (id === "programs" && currentUser.roles.includes("admin")) ||
+    (id === "programs" && currentUser.roles.some((role) => ["admin", "finance"].includes(role))) ||
     (id === "control" && currentUser.roles.includes("admin"));
   const visibleNavGroups = navGroups
     .map((group) => ({
@@ -1017,7 +1018,7 @@ function OperationsApp({b2bPortal=false}:{b2bPortal?:boolean}) {
           )}
           {view === "b2b-business" && <B2BWorkspace section="business" canManage={has("b2b.manage")} canConvert={has("b2b.partnerships.manage")} />}
           {view === "b2b-partnerships" && <B2BWorkspace section="partnerships" canManage={has("b2b.manage")} canConvert={has("b2b.partnerships.manage")||has("b2b.manage")} />}
-          {view === "programs" && <Programs />}
+          {view === "programs" && canOpen("programs") && <Programs pricesOnly={!currentUser.roles.includes("admin")} />}
           {view === "reports" && (
             <>
               <BackupCenter />
@@ -3207,6 +3208,8 @@ const activityVerbs:Record<string,(actor:string)=>string>={
  UPDATE_TASK:actor=>`حدّث ${actor} إجراءً تشغيليًا`,
  RECONCILE_PAYMENT:actor=>`راجع ${actor} عملية سداد`,
  RECORD_PAYMENT:actor=>`سجّل ${actor} دفعة جديدة`,
+ SPLIT_INSTALLMENT:actor=>`قسّم ${actor} قسطًا`,
+ UPDATE_CONTRACT_TOTAL:actor=>`عدّل ${actor} إجمالي العقد`,
  UPDATE_SALES_TARGETS:actor=>`حدّث ${actor} أهداف فريق المبيعات`,
  ASSIGN_SALE:actor=>`حدّد ${actor} من أتمم الصفقة`,
  AUTO_ASSIGN_RESERVATION:()=>"نقل النظام العميل تلقائيًا إلى التهيئة",
@@ -5017,7 +5020,7 @@ function TeamEventsAdmin() {
     <section className="team-events-admin-list"><header><div><CalendarDays size={19}/><span><b>المواعيد الحالية</b><small>إدارة المواعيد الظاهرة في مركز العمليات</small></span></div><em>{rows.length}</em></header>{loading ? <LiveState loading error="" empty={false}/> : <div>{rows.length ? rows.map(item => <article key={item.id}><time><b>{new Date(`${item.event_date}T12:00:00`).toLocaleDateString("ar-SA-u-nu-latn", { day: "numeric", month: "short", year: "numeric" })}</b><small>{item.event_time || "طوال اليوم"}</small></time><div><b>{item.title}</b><span>{item.details || "دون تفاصيل"}</span><small>{String(item.audience || "all").split(",").map(x => audienceLabels[x] || x).join(" · ")}</small></div><footer><button onClick={() => edit(item)}>تعديل</button><button onClick={() => remove(item.id)}>حذف</button></footer></article>) : <div className="guided-empty"><CalendarDays size={25}/><b>لا توجد مواعيد مضافة</b><span>استخدم النموذج لإضافة أول موعد للفريق.</span></div>}</div>}</section>
   </div>;
 }
-function Programs() {
+function Programs({ pricesOnly = false }: { pricesOnly?: boolean }) {
   const [rows, setRows] = useState<Program[]>([]),
     [name, setName] = useState(""),
     [code, setCode] = useState(""),
@@ -5138,7 +5141,7 @@ function Programs() {
     setPriceRows((list) => list.map((p, i) => (i === index ? { ...p, ...patch } : p)));
   return (
     <div className="programs-layout">
-      <section className="card program-form">
+      {!pricesOnly && <section className="card program-form">
         <header>
           <h2>إضافة برنامج جديد</h2>
           <p>
@@ -5220,9 +5223,10 @@ function Programs() {
         >
           {saving ? "جارٍ الحفظ..." : "إضافة البرنامج"}
         </button>
-      </section>
+      </section>}
+      {pricesOnly && error && <div className="ops-error compact" role="alert">{error}</div>}
       <Card
-        title="البرامج الحالية"
+        title={pricesOnly ? "أسعار البرامج" : "البرامج الحالية"}
         action={`${rows.filter((x) => x.active).length} مفعّل`}
       >
         <LiveState loading={loading} error="" empty={!rows.length} />
@@ -5282,7 +5286,7 @@ function Programs() {
                   {row.active ? "مفعّل" : "موقوف"}
                 </i>
                 <div className="program-actions">
-                  <button
+                  {!pricesOnly && <button
                     className="link"
                     onClick={() => {
                       setEditingId(row.id);
@@ -5292,7 +5296,7 @@ function Programs() {
                     }}
                   >
                     تعديل المسارات
-                  </button>
+                  </button>}
                   <button
                     className="link"
                     onClick={() => {
@@ -5302,13 +5306,13 @@ function Programs() {
                   >
                     تعديل الأسعار
                   </button>
-                  <button
+                  {!pricesOnly && <button
                     className={`permission-toggle ${row.active ? "stop" : "start"}`}
                     disabled={saving}
                     onClick={() => toggle(row)}
                   >
                     {row.active ? "إيقاف" : "تفعيل"}
-                  </button>
+                  </button>}
                 </div>
                 {priceEditingId === row.id && (
                   <div className="price-editor">
@@ -6802,12 +6806,13 @@ function LiveFinance({ initialReviewFilter = "الكل", searchQuery = "", canEd
               <div className="schedule-form">
                 <label>
                   إجمالي عقد البرنامج · دون رسوم المقعد
-                  <input
+                  <span className="editable-money-field"><input
                     type="number"
                     min={selected.paid}
+                    step="0.01"
                     value={total}
                     onChange={(e) => setTotal(e.target.value)}
-                  />
+                  /><button type="button" disabled={saving || Boolean(selected.withdrawal) || selected.total <= 0 || !Number.isFinite(Number(total)) || Number(total) <= 0 || Number(total) < selected.paid || Number(total) === selected.total} onClick={() => void post({action:"update_contract_total",total})}>حفظ إجمالي العقد</button></span>
                 </label>
                 <label>
                   عدد الأقساط

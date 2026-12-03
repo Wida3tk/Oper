@@ -46,7 +46,10 @@ This repository is public, so the plan's amounts, the people's names and screens
   order, changed e-mail, backup. Team + unassigned equals the home page's net sales ÷ 1.15.
 - Screens in a real browser: register through the form, seller board, edit / save / copy targets, reassign a deal,
   trial decision. No console errors, no text under 12px, no page-level horizontal scroll at 1440 and 375px.
-- `npm test` 109 / 109 (4 new; the week split is tested over 36 months). Lint 59 and type errors 97, both unchanged.
+- With the December and November features merged in, 24 more API checks pass: a custom discount counts at its
+  discounted amount, a changed contract total keeps split parts, instalment collections don't count for the seller,
+  finance edits prices only.
+- `npm test` 110 / 110 (the week split is tested over 36 months). Lint 59 and type errors 97, both unchanged.
 
 ## After the release
 

@@ -219,6 +219,30 @@ export async function POST(req:Request){
   statements.push(db.prepare("UPDATE orders SET base_total=?,discount_percent=?,total=?,paid=?,status=?,updated_at=? WHERE id=?").bind(money(baseCents),discountPercent,money(newTotalCents),money(paidCents),newTotalCents===paidCents?"مدفوع":paidCents>0?"مدفوع جزئياً":"غير مدفوع",now,orderId),db.prepare("INSERT INTO audit_log(id,actor_email,action,entity_type,entity_id,details,created_at) VALUES(?,?,'UPDATE_DISCOUNT_PERCENT','order',?,?,?)").bind(id("AUD"),auth.email,orderId,JSON.stringify({orderId,previousPercent,discountPercent,baseTotal:money(baseCents),previousTotal:Number(order.total||0),total:money(newTotalCents),remaining:money(remainingCents),rebalancedInstallments:open.results.length}),now));
   await db.batch(statements);return Response.json({ok:true,discountPercent,total:money(newTotalCents),paid:money(paidCents),remaining:money(remainingCents)});
  }
+ if(action==="update_contract_total"){
+  if(!can(auth,"finance.total.edit")||!can(auth,"finance.installments.manage"))return Response.json({error:"ليس لديك صلاحية تعديل إجمالي العقد"},{status:403});
+  const editable=await db.prepare("SELECT o.id FROM orders o JOIN customers c ON c.id=o.customer_id WHERE o.id=? AND o.total>0 AND c.deleted_at IS NULL AND o.status NOT IN ('منسحب','محذوف') AND NOT EXISTS (SELECT 1 FROM withdrawals w WHERE w.order_id=o.id)").bind(orderId).first();
+  if(!editable)return Response.json({error:"لا يمكن تعديل إجمالي هذا العقد"},{status:409});
+  const programPaid=await db.prepare("SELECT COALESCE(SUM(amount),0) paid FROM payments WHERE order_id=? AND COALESCE(flow_type,'')!='seat_fee'").bind(orderId).first<{paid:number}>();
+  const programPaidCents=cents(programPaid?.paid),totalCents=cents(body.total),remaining=totalCents-programPaidCents;
+  if(!Number.isSafeInteger(totalCents)||totalCents<=0||remaining<0)return Response.json({error:"أدخلي إجمالياً صحيحاً لا يقل عن الدفعات المسجلة"},{status:400});
+  if(totalCents===cents(order.total))return Response.json({ok:true});
+  const discount=Number(order.discount_percent||0);
+  if(discount>=100)return Response.json({error:"عدّلي نسبة الخصم أولاً؛ الخصم الحالي 100%"},{status:400});
+  const openStatus="status NOT IN ('مدفوع','ملغي') AND paid_payment_id IS NULL";
+  const {results:open}=await db.prepare(`SELECT id,amount_cents FROM installments WHERE order_id=? AND ${openStatus} ORDER BY sequence`).bind(orderId).all<OpenInstallment>();
+  // Parts of a split installment keep their amounts, as they do when the discount or first payment changes.
+  const plan=open.length?rebalanceOpenInstallments(open,await splitInstallmentIds(db,orderId),remaining):[];
+  if(!plan)return installmentBalanceConflict();
+  await db.batch([
+   db.prepare("UPDATE orders SET total=?,base_total=?,status=?,updated_at=? WHERE id=?").bind(money(totalCents),money(Math.round(totalCents/(1-discount/100))),remaining===0?"مدفوع":programPaidCents>0?"مدفوع جزئياً":"غير مدفوع",now,orderId),
+   ...plan.map(item=>item.amount===0
+    ?db.prepare(`UPDATE installments SET status='ملغي',updated_at=? WHERE id=? AND ${openStatus}`).bind(now,item.id)
+    :db.prepare(`UPDATE installments SET amount_cents=?,updated_at=? WHERE id=? AND ${openStatus}`).bind(item.amount,now,item.id)),
+   db.prepare("INSERT INTO audit_log(id,actor_email,action,entity_type,entity_id,details,created_at) VALUES(?,?,'UPDATE_CONTRACT_TOTAL','order',?,?,?)").bind(id("AUD"),auth.email,orderId,JSON.stringify({previousTotal:order.total,total:money(totalCents),remaining:money(remaining),installments:open.length}),now),
+  ]);
+  return Response.json({ok:true});
+ }
  if(action==="schedule"){
   if(!can(auth,"finance.total.edit")||!can(auth,"finance.installments.manage"))return Response.json({error:"لا تملكين صلاحية تعديل الإجمالي والأقساط"},{status:403});
   const totalCents=cents(body.total),count=Math.floor(Number(body.count||0)),start=String(body.start||"");

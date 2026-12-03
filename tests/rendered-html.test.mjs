@@ -1169,7 +1169,7 @@ test("keeps approved list prices with VAT and shows amounts before and after VAT
   assert.match(ops, /\["PRG-COMP","","خدمة",375\]/);
   assert.match(ops, /\["PRG-SUP","","مباشر",1200\]/);
   assert.match(ops, /key='program-prices-v1'/);
-  assert.match(programs, /export async function PATCH\(req: Request\) \{\s*const auth = await authorize\(req, \[\]\);/);
+  assert.match(programs, /export async function PATCH\(req: Request\) \{\s*const auth = await authorize\(req, \["finance"\]\);/);
   assert.match(programs, /'UPDATE_PROGRAM_PRICES'/);
   assert.match(programs, /\["مسجل","مباشر","خدمة"\]\.includes\(delivery\)\|\|!\(price>0\)/);
   // Registration suggests the list price (exact track first, then any track) and stays editable.
@@ -1407,4 +1407,20 @@ test("records who closed and delivered each deal and keeps targets in the manage
   assert.match(page, /label="من سلّم العميل \*"/);
   assert.match(page, /\(id === "sales-team" && has\("sales\.team\.manage"\)\)/);
   assert.match(page, /recordedCourses\.map\(\(course\) => <option key=\{course\}>/);
+});
+test("keeps split installments intact and limits finance to programme prices", async () => {
+  const page = await read("../app/page.tsx");
+  const finance = await read("../app/api/finance/route.ts");
+  const programs = await read("../app/api/programs/route.ts");
+  const intake = await read("../app/api/intake/route.ts");
+  // The discount, the first payment and the contract total all go through the same protected rebalancing.
+  assert.equal(finance.match(/rebalanceOpenInstallments\(open(\.results)?,await splitInstallmentIds\(db,orderId\),remaining(Cents)?\)/g)?.length, 3);
+  assert.equal(finance.match(/if\(!plan\)return installmentBalanceConflict\(\);/g)?.length, 3);
+  assert.match(finance, /if\(action==="update_contract_total"\)\{\s*if\(!can\(auth,"finance\.total\.edit"\)\|\|!can\(auth,"finance\.installments\.manage"\)\)/);
+  assert.match(finance, /if\(action==="split_installment"\)\{\s*if\(!can\(auth,"finance\.installments\.manage"\)\)/);
+  assert.match(programs, /if \(!isAdmin && \(!Array\.isArray\(body\.prices\) \|\| Object\.keys\(body\)\.some\(/);
+  assert.match(page, /<Programs pricesOnly=\{!currentUser\.roles\.includes\("admin"\)\} \/>/);
+  assert.match(page, /<InstallmentSplit installment=\{inst\} saving=\{saving\} save=\{post\} \/>/);
+  assert.match(intake, /discountPercent<0\|\|discountPercent>=100/);
+  assert.match(intake, /salesNote\.length > 2000/);
 });

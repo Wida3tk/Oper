@@ -40,14 +40,20 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
-  const auth = await authorize(req, []);
+  const auth = await authorize(req, ["finance"]);
   if (!auth.ok) return auth.response;
   const body = await req.json() as Record<string, unknown>;
+  const isAdmin = auth.roles.includes("admin");
+  if (!isAdmin && (!Array.isArray(body.prices) || Object.keys(body).some((key) => !["programId", "prices"].includes(key)))) {
+    return Response.json({ error: "صلاحية المالية تقتصر على تعديل أسعار البرامج" }, { status: 403 });
+  }
   const programId = String(body.programId || "");
   const active = body.active == null ? null : body.active ? 1 : 0;
   if (!programId) return Response.json({ error: "البرنامج مطلوب" }, { status: 400 });
   const db=operationalDb(),now=new Date().toISOString();
   if(Array.isArray(body.prices)){
+    if (!(await db.prepare("SELECT id FROM programs WHERE id=? AND (active=1 OR ?=1)").bind(programId, Number(isAdmin)).first()))
+      return Response.json({ error: "البرنامج غير متاح" }, { status: 404 });
     // Replaces the programme's list prices (VAT included). Keyed by track name, not track id, because saving tracks recreates their ids.
     const prices=new Map<string,{track:string;delivery:string;price:number}>();
     for(const row of body.prices as Record<string,unknown>[]){
