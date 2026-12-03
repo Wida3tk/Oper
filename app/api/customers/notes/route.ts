@@ -1,26 +1,6 @@
-import { authorize, id, operationalDb } from "../../_lib/operations";
+import { authorize, ensureCustomerNotesTable as ensureNotesTable, id, operationalDb } from "../../_lib/operations";
 
 export const dynamic = "force-dynamic";
-
-async function ensureNotesTable(db: ReturnType<typeof operationalDb>) {
-  await db
-    .prepare(
-      `CREATE TABLE IF NOT EXISTS customer_notes(
-        id TEXT PRIMARY KEY NOT NULL,
-        customer_id TEXT NOT NULL,
-        note TEXT NOT NULL,
-        created_by_email TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        FOREIGN KEY(customer_id) REFERENCES customers(id) ON DELETE CASCADE
-      )`,
-    )
-    .run();
-  await db
-    .prepare(
-      "CREATE INDEX IF NOT EXISTS customer_notes_customer_created_idx ON customer_notes(customer_id,created_at DESC)",
-    )
-    .run();
-}
 
 export async function GET(req: Request) {
   const auth = await authorize(req, ["sales", "finance", "academy", "viewer"]);

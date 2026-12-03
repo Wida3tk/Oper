@@ -1001,7 +1001,7 @@ function OperationsApp({b2bPortal=false}:{b2bPortal?:boolean}) {
           {view === "finance" && (
             <>
               <TransferReviews />
-              <LiveFinance initialReviewFilter={financeReviewFilter} searchQuery={query} canEditCustomer={has("customers.manage") || currentUser.roles.includes("finance")} />
+              <LiveFinance initialReviewFilter={financeReviewFilter} searchQuery={query} canEditCustomer={has("customers.manage") || currentUser.roles.includes("finance")} canSplitInstallments={has("finance.installments.manage") && currentUser.roles.some(role => role === "finance" || role === "admin")} />
             </>
           )}
           {view === "b2b-business" && <B2BWorkspace section="business" canManage={has("b2b.manage")} canConvert={has("b2b.partnerships.manage")} />}
@@ -1769,6 +1769,8 @@ function Registration({ done }: { done: () => void }) {
     amount: "",
     contractTotal: "",
     discount: "0",
+    customDiscount: "",
+    salesNote: "",
     seatReserved: "لا",
     seatBookingType: "حجز مع تسجيل",
     seatFee: "",
@@ -1855,7 +1857,7 @@ function Registration({ done }: { done: () => void }) {
   const listPrice = Number((programPrices.find((p) => p.track === form.track.trim() && p.delivery === priceDelivery) || programPrices.find((p) => p.track === "" && p.delivery === priceDelivery))?.price || 0);
   const baseInput = form.priceEdited || !listPrice ? form.contractTotal : String(listPrice);
   const baseTotal = Number(baseInput || 0);
-  const discountPercent = Number(form.discount || 0);
+  const discountPercent = Number((form.discount === "other" ? form.customDiscount : form.discount) || 0);
   const discountedTotal = Math.round(
     baseTotal * (1 - discountPercent / 100) * 100,
   ) / 100;
@@ -1976,6 +1978,11 @@ function Registration({ done }: { done: () => void }) {
   };
   const submit = async () => {
     setSaveError("");
+    if (!seatOnly && form.journey !== "تجربة" && form.discount === "other" &&
+      (!form.customDiscount.trim() || !Number.isFinite(discountPercent) || discountPercent < 0 || discountPercent >= 100)) {
+      setSaveError("أدخل نسبة خصم من 0 إلى أقل من 100");
+      return;
+    }
     if (!form.name || !form.phone || !form.email || phoneInvalid || emailInvalid) {
       setSaveError(emailInvalid?"صيغة البريد الإلكتروني غير صحيحة":"يلزم استكمال الاسم والجوال والبريد قبل الحفظ");
       setStep(1);
@@ -2166,6 +2173,12 @@ function Registration({ done }: { done: () => void }) {
                   onChange={(e) => set("email", e.target.value)}
                   placeholder="name@example.com"
                 />
+              </Field>
+            </div>
+            <div className="field-grid">
+              <Field label="ملاحظة ممثل المبيعات (اختياري)">
+                <textarea rows={3} maxLength={2000} value={form.salesNote}
+                  onChange={(e) => set("salesNote", e.target.value)} />
               </Field>
             </div>
             <ExistingCustomerAlert matches={existingMatches} name={form.name} phone={form.phone} email={form.email} />
@@ -2455,7 +2468,12 @@ function Registration({ done }: { done: () => void }) {
                         {value}%
                       </option>
                     ))}
+                    <option value="other">أخرى</option>
                   </select>
+                  {form.discount === "other" && (
+                    <input aria-label="نسبة الخصم اليدوية" type="number" min="0" max="99.99" step="0.01"
+                      value={form.customDiscount} onChange={(e) => set("customDiscount", e.target.value)} placeholder="نسبة الخصم %" />
+                  )}
                 </Field>}
                 {!seatOnly && <Field label="خطة السداد">
                   <select
@@ -5445,7 +5463,7 @@ function Users() {
               placeholder="الاسم الذي سيظهر داخل النظام"
             />
           </Field>
-          <Field label="البريد الإلكتروني *">
+        <Field label="البريد الإلكتروني *">
                   <input
                     type="email"
                     value={email}
@@ -6040,7 +6058,46 @@ function TransferReviews() {
   );
 }
 
-function LiveFinance({ initialReviewFilter = "الكل", searchQuery = "", canEditCustomer = false }: { initialReviewFilter?: string; searchQuery?: string; canEditCustomer?: boolean }) {
+function InstallmentSplit({ installment, saving, save }: {
+  installment: FinanceInstallment;
+  saving: boolean;
+  save: (body: Record<string, unknown>) => Promise<unknown>;
+}) {
+  const emptyPart = () => ({ amount: "", date: String(installment.due_date).slice(0, 10) });
+  const [parts, setParts] = useState([emptyPart(), emptyPart()]);
+  const formatAmount = (amount: number) => amount.toLocaleString("en-US", {
+    style: "currency", currency: "SAR",
+  });
+  const total = parts.reduce((sum, part) => sum + Math.round(Number(part.amount) * 100), 0);
+  const valid = total === Math.round(installment.amount * 100) &&
+    parts.every(part => /^\d{1,10}(?:\.\d{1,2})?$/.test(part.amount) && Number(part.amount) > 0 && part.date);
+  return (
+    <details className="installment-split">
+      <summary>تقسيم القسط</summary>
+      <form onSubmit={async event => {
+        event.preventDefault();
+        if (valid && await save({ action: "split_installment", installmentId: installment.id, parts })) {
+          setParts([emptyPart(), emptyPart()]);
+        }
+      }}>
+        {parts.map((part, index) => (
+          <div key={index}>
+            <label>مبلغ الجزء {index + 1}<input required type="number" min="0.01" step="0.01" value={part.amount}
+              onChange={event => setParts(parts.map((item, i) => i === index ? { ...item, amount: event.target.value } : item))} /></label>
+            <label>تاريخ الاستحقاق<input required type="date" value={part.date}
+              onChange={event => setParts(parts.map((item, i) => i === index ? { ...item, date: event.target.value } : item))} /></label>
+            {parts.length > 2 && <button type="button" className="secondary" onClick={() => setParts(parts.filter((_, i) => i !== index))}>حذف الجزء</button>}
+          </div>
+        ))}
+        <p>مجموع الأجزاء: {formatAmount(total / 100)} من {formatAmount(installment.amount)}</p>
+        <button type="button" className="secondary" disabled={saving || parts.length >= 24} onClick={() => setParts([...parts, emptyPart()])}>إضافة جزء</button>
+        <button type="submit" className="primary" disabled={saving || !valid}>حفظ التقسيم</button>
+      </form>
+    </details>
+  );
+}
+
+function LiveFinance({ initialReviewFilter = "الكل", searchQuery = "", canEditCustomer = false, canSplitInstallments = false }: { initialReviewFilter?: string; searchQuery?: string; canEditCustomer?: boolean; canSplitInstallments?: boolean }) {
   const [rows, setRows] = useState<FinanceOrder[]>([]),
     [financeTab, setFinanceTab] = useState<"sales" | "collections">("sales"),
     [collectionMonth,setCollectionMonth]=useState(riyadhToday().slice(0,7)),
@@ -6161,8 +6218,10 @@ function LiveFinance({ initialReviewFilter = "الكل", searchQuery = "", canEd
         body: JSON.stringify({ orderId: selected.order_id, ...body }),
       });
       await load(selected.order_id);
+      return true;
     } catch (e) {
       setError((e as Error).message);
+      return false;
     } finally {
       setSaving(false);
     }
@@ -6780,6 +6839,9 @@ function LiveFinance({ initialReviewFilter = "الكل", searchQuery = "", canEd
                         <ChevronDown size={18} className="installment-chevron"/>
                       </summary>
                       <div className="installment-card-body">
+                        {canSplitInstallments && !selected.withdrawal && inst.status !== "مدفوع" && inst.status !== "ملغي" && (
+                          <InstallmentSplit installment={inst} saving={saving} save={post} />
+                        )}
                         <label className="installment-date-editor due-date-editor"><span>تعديل تاريخ الاستحقاق</span><span><input type="date" value={installmentDueDates[inst.id] || String(inst.due_date).slice(0,10)} onChange={(e) => setInstallmentDueDates((current) => ({...current,[inst.id]:e.target.value}))}/><button type="button" disabled={saving || !installmentDueDates[inst.id] || installmentDueDates[inst.id] === String(inst.due_date).slice(0,10)} onClick={() => post({action:"update_installment_due_date",installmentId:inst.id,dueDate:installmentDueDates[inst.id]})}>حفظ</button></span></label>
                         {Boolean(inst.reminder_count) && <small className="installment-reminder-meta">{inst.reminder_count} تذكير · آخر تسجيل بواسطة {inst.last_reminded_by_email}</small>}
                         <label className="installment-behavior"><span>حالة السداد</span><select disabled={inst.status === "مدفوع" || saving} value={inst.status==="مدفوع"?"تم السداد":inst.status} onChange={(e) => post({action:"installment_status",installmentId:inst.id,status:e.target.value})}><option>ملتزم</option><option>تذكير أول</option><option>تذكير ثاني</option><option>تذكير ثالث</option><option>تذكير نهائي</option><option>موافقة تمديد</option><option>تطبيق السياسة</option><option>متأخر</option>{inst.status === "مدفوع" && <option>تم السداد</option>}</select></label>
