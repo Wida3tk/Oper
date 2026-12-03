@@ -1,4 +1,4 @@
-import { authorize, cleanContact, ensureDirectProgramSchema, ensureFinanceClassificationSchema, findExistingCustomers, id, nextOrderNumber, operationalDb, readSellers } from "../_lib/operations";
+import { authorize, cleanContact, ensureCustomerNotesTable, ensureDirectProgramSchema, ensureFinanceClassificationSchema, findExistingCustomers, id, nextOrderNumber, operationalDb, readSellers } from "../_lib/operations";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +16,8 @@ export async function POST(req: Request) {
   const auth = await authorize(req, ["sales"]);
   if (!auth.ok) return auth.response;
   const body = await req.json() as Record<string, unknown>;
+  const salesNote = String(body.salesNote ?? "").trim();
+  if (salesNote.length > 2000) return Response.json({ error: "ملاحظة المبيعات تتجاوز 2000 حرف" }, { status: 400 });
   const mode = String(body.mode || "payment");
   const { name, phone, email } = cleanContact(body);
   const programId = String(body.programId || "");
@@ -64,6 +66,10 @@ export async function POST(req: Request) {
   }
   const now = new Date().toISOString();
   const prospectId = id("PRO");
+  const noteStatement = (customerId: string) => db.prepare(
+    "INSERT INTO customer_notes(id,customer_id,note,created_by_email,created_at) VALUES(?,?,?,?,?)",
+  ).bind(id("NOT"), customerId, salesNote, auth.email, now);
+  if (salesNote) await ensureCustomerNotesTable(db);
 
   if (mode === "trial") {
     if (program.trial_days < 1) return Response.json({ error: "يجب تحديد مدة تجربة لهذا البرنامج أولاً" }, { status: 409 });
@@ -80,6 +86,7 @@ export async function POST(req: Request) {
       db.prepare("INSERT INTO audit_log(id,actor_email,action,entity_type,entity_id,details,created_at) VALUES(?,?,'GRANT_TRIAL','trial',?,?,?)").bind(id("AUD"),auth.email,trialId,JSON.stringify({programId,days:program.trial_days}),now),
     ];
     if (!existing) statements.splice(1,0,db.prepare("INSERT INTO customers(id,name,phone,email,customer_type,admitted_via,admission_source_id,created_at,updated_at) VALUES(?,?,?,?,?,'تجربة',?,?,?)").bind(customerId,name,phone,email,"تجربة",trialId,now,now));
+    if (salesNote) statements.push(noteStatement(customerId));
     await db.batch(statements);
     return Response.json({ ok: true, prospectId, customerId, trialId, endsAt }, { status: 201 });
   }
@@ -92,7 +99,7 @@ export async function POST(req: Request) {
   const paidAt = `${purchaseDate}T12:00:00.000Z`;
   const baseTotal = seatOnly?0:Math.round(Number(body.baseTotal || 0) * 100) / 100;
   const discountPercent = Number(body.discountPercent || 0);
-  if(![0,5,10,15,20,25,30,35,40,45,50].includes(discountPercent))return Response.json({error:"نسبة الخصم غير صالحة"},{status:400});
+  if(!Number.isFinite(discountPercent)||discountPercent<0||discountPercent>=100)return Response.json({error:"نسبة الخصم يجب أن تكون من 0 إلى أقل من 100"},{status:400});
   const discountedProgramTotal = Math.round(baseTotal*(1-discountPercent/100)*100)/100;
   const seatFee = hasSeatReservation ? (isSupervision?50:Math.round(Number(body.seatFee || 0)*100)/100) : 0;
   if(hasSeatReservation&&!(seatFee>0))return Response.json({error:"مبلغ حجز المقعد مطلوب"},{status:400});
@@ -152,6 +159,7 @@ export async function POST(req: Request) {
   else if(autoAsara&&!isCompetencyService)statements.push(db.prepare("INSERT INTO enrollments(id,customer_id,program_id,order_id,status,completed_at,created_at,updated_at) VALUES(?,?,?,?,'مكتمل',?,?,?)").bind(enrollmentId,customerId,programId,orderId,now,now,now));
   else if(!heldUntilAssignment)statements.push(db.prepare("INSERT INTO enrollments(id,customer_id,program_id,order_id,source_reservation_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").bind(enrollmentId,customerId,programId,orderId,reservationId,"تم التواصل",now,now),db.prepare("INSERT INTO workflow_tasks(id,entity_type,entity_id,department,title,status,priority,created_by_email,created_at) VALUES(?,'enrollment',?,'التشغيلية','تهيئة العميل واستكمال بياناته','مفتوحة','عالية',?,?)").bind(id("TSK"),enrollmentId,auth.email,now));
   statements.push(db.prepare("INSERT INTO audit_log(id,actor_email,action,entity_type,entity_id,details,created_at) VALUES(?,?,'RECORD_PAYMENT_AND_ADMIT','payment',?,?,?)").bind(id("AUD"),auth.email,paymentId,JSON.stringify({programId,purchaseType,source,baseTotal,discountPercent,discountedProgramTotal,seatFee,hasSeatReservation,competencyAssessment,contractTotal,amount,method,purchaseDate,needsFinanceReview,customerId,orderId,assignmentDate:assignmentDate||null,heldUntilAssignment}),now));
+  if (salesNote) statements.push(noteStatement(customerId));
   await db.batch(statements);
   return Response.json({ok:true,prospectId,paymentIntentId:intentId,customerId,orderId,reservationId,enrollmentId,status:"تم إنشاء العميل"},{status:201});
 }

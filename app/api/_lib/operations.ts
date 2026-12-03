@@ -210,3 +210,13 @@ export async function promoteDueReservations(db:ReturnType<typeof operationalDb>
   }
   return results.length;
 }
+export async function ensureCustomerNotesTable(db: ReturnType<typeof operationalDb>) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS customer_notes(
+    id TEXT PRIMARY KEY NOT NULL,
+    customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+    note TEXT NOT NULL,
+    created_by_email TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  )`).run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS customer_notes_customer_created_idx ON customer_notes(customer_id,created_at DESC)").run();
+}

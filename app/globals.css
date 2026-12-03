@@ -1784,6 +1784,13 @@ section.transfer-review-panel .transfer-review-actions .primary{width:auto;paddi
 .finance-center-drawer .customer-edit-form .primary{width:auto;padding:0 14px;font-size:var(--sk-fs-sm)}
 .customer-edit-form select{width:100%;height:38px;margin-top:5px;border:1px solid #dce2eb;border-radius:8px;background:#fff;padding:0 9px;font:10px inherit}
 .finance-center-drawer .customer-edit-form select{font-size:var(--sk-fs-sm)}
+.installment-split{padding:10px;border:1px solid var(--line);border-radius:9px}
+.installment-split>summary{cursor:pointer;color:var(--blue);font-weight:700}
+.installment-split form{display:grid;gap:8px;margin-top:8px}
+.installment-split form>div{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.installment-split label{display:grid;gap:4px}
+.installment-split input,.field textarea{width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:#fff}
+.field textarea{resize:vertical}
 /* Sales plan: the seller's board on the home page and the managers' team board. See docs/dashboard-redesign/SALES-TARGETS.md */
 .sp-panel>.oh-panel-head{flex-wrap:wrap;align-items:center}
 .sp-panel>.oh-panel-head>div:nth-child(2){flex:1 1 260px;min-width:0}

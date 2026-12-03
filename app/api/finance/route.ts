@@ -3,6 +3,37 @@ import { authorize, can, ensureFinanceClassificationSchema, id, operationalDb } 
 export const dynamic="force-dynamic";
 const cents=(value:unknown)=>Math.round(Number(value||0)*100);
 const money=(value:number)=>value/100;
+type OpenInstallment = { id: string; amount_cents: number };
+
+async function splitInstallmentIds(db: ReturnType<typeof operationalDb>, orderId: string) {
+ const {results}=await db.prepare(`
+  SELECT a.entity_id, a.details FROM audit_log a
+  WHERE a.action='SPLIT_INSTALLMENT' AND json_extract(a.details,'$.orderId')=?
+ `).bind(orderId).all<{entity_id:string;details:string}>();
+ const ids=new Set<string>();
+ for(const split of results){
+  ids.add(split.entity_id);
+  const {parts}=JSON.parse(split.details) as {parts:{id:string}[]};
+  for(const part of parts) ids.add(part.id);
+ }
+ return ids;
+}
+
+function rebalanceOpenInstallments(open: OpenInstallment[], fixed: Set<string>, remaining: number) {
+ const adjustable=open.filter(item=>!fixed.has(item.id));
+ const fixedTotal=open.reduce((sum,item)=>sum+(fixed.has(item.id)?item.amount_cents:0),0);
+ const available=remaining-fixedTotal;
+ if(available<0 || (!adjustable.length && available!==0) ||
+   (available>0 && available<adjustable.length)) return null;
+ const regular=adjustable.length?Math.floor(available/adjustable.length):0;
+ return adjustable.map((item,index)=>({
+  id:item.id, amount:index===adjustable.length-1?available-regular*index:regular,
+ }));
+}
+
+function installmentBalanceConflict(){
+ return Response.json({error:"لا يمكن توزيع الرصيد الجديد مع الحفاظ على مبالغ الأقساط المقسّمة. راجع جدول الأقساط."},{status:409});
+}
 // Business dates are Riyadh days; payment dates use the same noon-UTC form as the date-edit actions.
 const riyadhDate=()=>new Date(Date.now()+3*36e5).toISOString().slice(0,10);
 const riyadhPaidAt=()=>`${riyadhDate()}T12:00:00.000Z`;
@@ -131,6 +162,8 @@ export async function POST(req:Request){
   }else if(target.action==="UPDATE_INSTALLMENT_STATUS"){
    statements.push(db.prepare("UPDATE installments SET status=?,reminder_count=?,first_reminder_at=?,second_reminder_at=?,last_reminded_by_email=?,updated_at=? WHERE id=? AND order_id=?").bind(String(details.previousStatus||"ملتزم"),Number(details.previousReminderCount||0),details.previousFirstReminderAt||null,details.previousSecondReminderAt||null,details.previousLastRemindedByEmail||null,now,target.entity_id,orderId));
   }else if(target.action==="UPDATE_FIRST_PAYMENT"){
+   if((await splitInstallmentIds(db,orderId)).size)
+    return Response.json({error:"التراجع عن الدفعة الأولى غير متاح لهذا الطلب بعد تقسيم أقساطه. استخدم تعديل الدفعة الأولى لموازنة الرصيد مع الحفاظ على الأجزاء."},{status:409});
    const paymentId=String(details.paymentId||"");const previousAmount=Number(details.previousAmount||0);
    if(!paymentId)return Response.json({error:"بيانات التراجع عن الدفعة الأولى غير مكتملة"},{status:409});
    const other=await db.prepare("SELECT COALESCE(SUM(amount),0) paid FROM payments WHERE order_id=? AND id!=?").bind(orderId,paymentId).first<{paid:number}>(),restoredPaid=cents(other?.paid)+cents(previousAmount);
@@ -175,10 +208,13 @@ export async function POST(req:Request){
   if(!Number.isFinite(discountPercent)||discountPercent<0||discountPercent>100)return Response.json({error:"نسبة الخصم يجب أن تكون بين 0 و100"},{status:400});
   const previousPercent=Number(order.discount_percent||0),storedBaseCents=cents(order.base_total),derivedBaseCents=previousPercent<100?Math.round(cents(order.total)/(1-previousPercent/100)):cents(order.total),baseCents=storedBaseCents>0?storedBaseCents:derivedBaseCents,newTotalCents=Math.round(baseCents*(1-discountPercent/100));
   if(newTotalCents<paidCents)return Response.json({error:`بعد الخصم يصبح إجمالي العقد أقل من المبلغ المدفوع (${money(paidCents).toFixed(2)} ر.س)`},{status:400});
-  const open=await db.prepare("SELECT id,sequence FROM installments WHERE order_id=? AND status!='مدفوع' ORDER BY sequence").bind(orderId).all<{id:string;sequence:number}>(),remainingCents=newTotalCents-paidCents,statements=[];
+  const open=await db.prepare("SELECT id,amount_cents FROM installments WHERE order_id=? AND status NOT IN ('مدفوع','ملغي') ORDER BY sequence").bind(orderId).all<OpenInstallment>(),remainingCents=newTotalCents-paidCents,statements=[];
   if(open.results.length){
-   if(remainingCents===0)statements.push(db.prepare("DELETE FROM installments WHERE order_id=? AND status!='مدفوع'").bind(orderId));
-   else{const regular=Math.floor(remainingCents/open.results.length);for(let index=0;index<open.results.length;index++){const amount=index===open.results.length-1?remainingCents-regular*(open.results.length-1):regular;statements.push(db.prepare("UPDATE installments SET amount_cents=?,updated_at=? WHERE id=? AND order_id=?").bind(amount,now,open.results[index].id,orderId))}}
+   const plan=rebalanceOpenInstallments(open.results,await splitInstallmentIds(db,orderId),remainingCents);
+   if(!plan)return installmentBalanceConflict();
+   for(const item of plan)statements.push(item.amount===0
+    ? db.prepare("DELETE FROM installments WHERE id=? AND order_id=?").bind(item.id,orderId)
+    : db.prepare("UPDATE installments SET amount_cents=?,updated_at=? WHERE id=? AND order_id=?").bind(item.amount,now,item.id,orderId));
   }
   statements.push(db.prepare("UPDATE orders SET base_total=?,discount_percent=?,total=?,paid=?,status=?,updated_at=? WHERE id=?").bind(money(baseCents),discountPercent,money(newTotalCents),money(paidCents),newTotalCents===paidCents?"مدفوع":paidCents>0?"مدفوع جزئياً":"غير مدفوع",now,orderId),db.prepare("INSERT INTO audit_log(id,actor_email,action,entity_type,entity_id,details,created_at) VALUES(?,?,'UPDATE_DISCOUNT_PERCENT','order',?,?,?)").bind(id("AUD"),auth.email,orderId,JSON.stringify({orderId,previousPercent,discountPercent,baseTotal:money(baseCents),previousTotal:Number(order.total||0),total:money(newTotalCents),remaining:money(remainingCents),rebalancedInstallments:open.results.length}),now));
   await db.batch(statements);return Response.json({ok:true,discountPercent,total:money(newTotalCents),paid:money(paidCents),remaining:money(remainingCents)});
@@ -205,13 +241,19 @@ export async function POST(req:Request){
   const paymentId=first?.id||id("PAY"),createdPayment=!first;
   const otherPaid=first?await db.prepare("SELECT COALESCE(SUM(amount),0) paid FROM payments WHERE order_id=? AND id!=?").bind(orderId,first.id).first<{paid:number}>():{paid:0},newPaidCents=cents(otherPaid?.paid)+amountCents;
   if(newPaidCents>cents(order.total))return Response.json({error:"إجمالي الدفعات يتجاوز عقد البرنامج"},{status:400});
-  const open=await db.prepare("SELECT id,sequence,amount_cents FROM installments WHERE order_id=? AND status!='مدفوع' ORDER BY sequence").bind(orderId).all<{id:string;sequence:number;amount_cents:number}>(),remainingCents=cents(order.total)-newPaidCents;
+  const open=await db.prepare("SELECT id,amount_cents FROM installments WHERE order_id=? AND status NOT IN ('مدفوع','ملغي') ORDER BY sequence").bind(orderId).all<OpenInstallment>(),remainingCents=cents(order.total)-newPaidCents;
   if(remainingCents>0&&!open.results.length){const installmentCount=await db.prepare("SELECT COUNT(*) count FROM installments WHERE order_id=?").bind(orderId).first<{count:number}>();if(Number(installmentCount?.count||0)>0)return Response.json({error:"جميع الأقساط الحالية مسددة؛ لا يمكن تخفيض الدفعة الأولى دون إنشاء استحقاق جديد"},{status:409})}
   const statements=[];
   if(first)statements.push(db.prepare("UPDATE payments SET amount=? WHERE id=?").bind(money(amountCents),paymentId),db.prepare("UPDATE payment_intents SET amount=?,updated_at=? WHERE resulting_order_id=? AND id=(SELECT payment_intent_id FROM (SELECT pi.id payment_intent_id FROM payment_intents pi WHERE pi.resulting_order_id=? ORDER BY pi.created_at LIMIT 1))").bind(money(amountCents),now,orderId,orderId));
   else if(amountCents>0)statements.push(db.prepare("INSERT INTO payments(id,order_id,amount,paid_at,status,method,reference,flow_type,classification_status,created_at) VALUES(?,?,?,?,?,?,?,'sale',?,?)").bind(paymentId,orderId,money(amountCents),riyadhPaidAt(),"مسجلة",String(order.purchase_source||"غير محدد"),"",order.finance_review_status==="approved"?"confirmed":"pending",now));
   statements.push(db.prepare("UPDATE orders SET paid=?,status=?,updated_at=? WHERE id=?").bind(money(newPaidCents),newPaidCents===cents(order.total)?"مدفوع":newPaidCents>0?"مدفوع جزئياً":"غير مدفوع",now,orderId));
-  if(open.results.length){if(remainingCents===0)statements.push(db.prepare("DELETE FROM installments WHERE order_id=? AND status!='مدفوع'").bind(orderId));else{const regular=Math.floor(remainingCents/open.results.length);for(let index=0;index<open.results.length;index++){const value=index===open.results.length-1?remainingCents-regular*(open.results.length-1):regular;statements.push(db.prepare("UPDATE installments SET amount_cents=?,updated_at=? WHERE id=? AND order_id=?").bind(value,now,open.results[index].id,orderId))}}}
+  if(open.results.length){
+   const plan=rebalanceOpenInstallments(open.results,await splitInstallmentIds(db,orderId),remainingCents);
+   if(!plan)return installmentBalanceConflict();
+   for(const item of plan)statements.push(item.amount===0
+    ? db.prepare("DELETE FROM installments WHERE id=? AND order_id=?").bind(item.id,orderId)
+    : db.prepare("UPDATE installments SET amount_cents=?,updated_at=? WHERE id=? AND order_id=?").bind(item.amount,now,item.id,orderId));
+  }
   statements.push(db.prepare("INSERT INTO audit_log(id,actor_email,action,entity_type,entity_id,details,created_at) VALUES(?,?,'UPDATE_FIRST_PAYMENT','order',?,?,?)").bind(id("AUD"),auth.email,orderId,JSON.stringify({paymentId,previousAmount:Number(first?.amount||0),amount:money(amountCents),orderId,createdPayment:createdPayment&&amountCents>0,previousOpenInstallments:open.results.map(item=>({id:item.id,amount_cents:item.amount_cents})),rebalancedInstallments:open.results.length}),now));
   await db.batch(statements);
   return Response.json({ok:true,paid:money(newPaidCents),remaining:money(cents(order.total)-newPaidCents)});
@@ -242,6 +284,35 @@ export async function POST(req:Request){
   await db.batch(statements);
   return Response.json({ok:true,seatFee:money(feeCents),total:money(newTotalCents),paid:money(newPaidCents),remaining:money(newTotalCents-newPaidCents)});
  }
+ if(action==="split_installment"){
+  if(!can(auth,"finance.installments.manage"))return Response.json({error:"ليس لديك صلاحية تقسيم الأقساط"},{status:403});
+  const installmentId=String(body.installmentId||"");
+  const parts=Array.isArray(body.parts)?body.parts.map(part=>({
+   id:id("INS"), amount:typeof part?.amount==="string"&&/^\d{1,10}(?:\.\d{1,2})?$/.test(part.amount)?cents(part.amount):0,
+   date:String(part?.date||"")
+  })):[];
+  const validDate=(value:string)=>/^\d{4}-\d{2}-\d{2}$/.test(value)&&
+   Number.isFinite(Date.parse(value))&&new Date(value).toISOString().slice(0,10)===value;
+  if(parts.length<2||parts.length>24||parts.some(part=>part.amount<=0||!validDate(part.date)))
+   return Response.json({error:"أدخل من جزأين إلى 24 جزءًا بمبالغ موجبة وتواريخ صحيحة"},{status:400});
+  const originalAmount=parts.reduce((sum,part)=>sum+part.amount,0);
+  const [updated]=await db.batch([
+   db.prepare(`UPDATE installments SET amount_cents=?,due_date=?,updated_at=?
+    WHERE id=? AND order_id=? AND amount_cents=? AND status NOT IN ('مدفوع','ملغي') AND paid_payment_id IS NULL
+    AND NOT EXISTS(SELECT 1 FROM withdrawals WHERE order_id=?)`)
+    .bind(parts[0].amount,parts[0].date,now,installmentId,orderId,originalAmount,orderId),
+   db.prepare(`INSERT INTO installments(id,order_id,sequence,amount_cents,due_date,status,created_at,updated_at)
+    SELECT json_extract(part.value,'$.id'),?,seq.last+CAST(part.key AS INTEGER)+1,
+     json_extract(part.value,'$.amount'),json_extract(part.value,'$.date'),'قادم',?,?
+    FROM json_each(?) part CROSS JOIN (SELECT COALESCE(MAX(sequence),0) last FROM installments WHERE order_id=?) seq
+    WHERE changes()=1`).bind(orderId,now,now,JSON.stringify(parts.slice(1)),orderId),
+   db.prepare(`INSERT INTO audit_log(id,actor_email,action,entity_type,entity_id,details,created_at)
+    SELECT ?,?,'SPLIT_INSTALLMENT','installment',?,?,? WHERE EXISTS(SELECT 1 FROM installments WHERE id=?)`)
+    .bind(id("AUD"),auth.email,installmentId,JSON.stringify({orderId,originalAmount,parts}),now,parts[1].id),
+  ]);
+  if(!updated.meta.changes)return Response.json({error:"القسط غير متاح للتقسيم أو مجموع الأجزاء لا يطابق قيمته الحالية"},{status:409});
+  return Response.json({ok:true});
+ }
  if(action==="pay_installment"){
   if(!can(auth,"finance.payments.record"))return Response.json({error:"لا تملكين صلاحية تسجيل الدفعات والمراجع"},{status:403});
   const installmentId=String(body.installmentId||""),method=String(body.method||"").trim(),reference=String(body.reference||"").trim();
@@ -250,7 +321,7 @@ export async function POST(req:Request){
   if(!method||!reference)return Response.json({error:"وسيلة الدفع والرقم المرجعي مطلوبان"},{status:400});
   const totalCents=cents(order.total);if(paidCents+installment.amount_cents>totalCents)return Response.json({error:"هذه الدفعة تتجاوز المتبقي على العميل"},{status:400});
   const paymentId=id("PAY"),newPaid=paidCents+installment.amount_cents;
-  const paymentStatements=[db.prepare("INSERT INTO payments(id,order_id,amount,paid_at,status,method,reference,flow_type,classification_status,created_at) VALUES(?,?,?,?,?,?,?,'collection','confirmed',?)").bind(paymentId,orderId,money(installment.amount_cents),riyadhPaidAt(),"مسجلة",method,reference,now),db.prepare("UPDATE installments SET status='مدفوع',paid_payment_id=?,paid_at=?,reference=?,updated_at=? WHERE id=?").bind(paymentId,riyadhPaidAt(),reference,now,installmentId),db.prepare("UPDATE orders SET paid=?,status=?,updated_at=? WHERE id=?").bind(money(newPaid),newPaid===totalCents?"مدفوع":"مدفوع جزئياً",now,orderId),db.prepare("INSERT INTO audit_log(id,actor_email,action,entity_type,entity_id,details,created_at) VALUES(?,?,'PAY_INSTALLMENT','installment',?,?,?)").bind(id("AUD"),auth.email,installmentId,JSON.stringify({orderId,paymentId,amount:money(installment.amount_cents),reference,previousStatus:installment.status,previousPaidPaymentId:installment.paid_payment_id,previousPaidAt:installment.paid_at,previousReference:installment.reference}),now)];
+  const paymentStatements=[db.prepare("INSERT INTO payments(id,order_id,amount,paid_at,status,method,reference,flow_type,classification_status,created_at) VALUES(?,?,CASE WHEN EXISTS(SELECT 1 FROM installments WHERE id=? AND order_id=? AND amount_cents=? AND status NOT IN ('مدفوع','ملغي') AND paid_payment_id IS NULL) THEN ? END,?,?,?,?,'collection','confirmed',?)").bind(paymentId,orderId,installmentId,orderId,installment.amount_cents,money(installment.amount_cents),riyadhPaidAt(),"مسجلة",method,reference,now),db.prepare("UPDATE installments SET status='مدفوع',paid_payment_id=?,paid_at=?,reference=?,updated_at=? WHERE id=?").bind(paymentId,riyadhPaidAt(),reference,now,installmentId),db.prepare("UPDATE orders SET paid=?,status=?,updated_at=? WHERE id=?").bind(money(newPaid),newPaid===totalCents?"مدفوع":"مدفوع جزئياً",now,orderId),db.prepare("INSERT INTO audit_log(id,actor_email,action,entity_type,entity_id,details,created_at) VALUES(?,?,'PAY_INSTALLMENT','installment',?,?,?)").bind(id("AUD"),auth.email,installmentId,JSON.stringify({orderId,paymentId,amount:money(installment.amount_cents),reference,previousStatus:installment.status,previousPaidPaymentId:installment.paid_payment_id,previousPaidAt:installment.paid_at,previousReference:installment.reference}),now)];
   const attention=await db.prepare("SELECT state FROM attention_followups WHERE order_id=?").bind(orderId).first<{state:string}>();
   if(installment.status==="تطبيق السياسة"||attention?.state==="waiting_finance")paymentStatements.push(db.prepare("INSERT INTO attention_followups(order_id,state,finance_action_by_email,finance_action_at,updated_at) VALUES(?,'finance_resolved',?,?,?) ON CONFLICT(order_id) DO UPDATE SET state='finance_resolved',finance_action_by_email=excluded.finance_action_by_email,finance_action_at=excluded.finance_action_at,updated_at=excluded.updated_at").bind(orderId,auth.email,now,now));
   await db.batch(paymentStatements);
