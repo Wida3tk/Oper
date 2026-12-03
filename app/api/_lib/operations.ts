@@ -13,6 +13,7 @@ let directProgramSchemaReady:Promise<void>|null=null;
 let financeClassificationSchemaReady:Promise<void>|null=null;
 let orderNumberSchemaReady:Promise<void>|null=null;
 let programPriceSchemaReady:Promise<void>|null=null;
+let salesSchemaReady:Promise<void>|null=null;
 
 export function orderNumberPrefix(programName:string){
   const name=String(programName||"").trim();
@@ -95,6 +96,32 @@ export function ensureProgramPriceSchema(db:ReturnType<typeof operationalDb>){
     ]);
   })().catch(error=>{programPriceSchemaReady=null;throw error});
   return programPriceSchemaReady;
+}
+
+// Who closed and who delivered each order (owner stays the account that typed it in), and the monthly sales targets.
+export function ensureSalesSchema(db:ReturnType<typeof operationalDb>){
+  if(salesSchemaReady)return salesSchemaReady;
+  salesSchemaReady=(async()=>{
+    for(const column of ["closed_by_email","delivered_by_email"]){try{await db.prepare(`ALTER TABLE orders ADD COLUMN ${column} TEXT`).run()}catch(error){if(!String(error).toLowerCase().includes("duplicate column"))throw error}}
+    await db.prepare("CREATE TABLE IF NOT EXISTS sales_targets(month_key TEXT NOT NULL,staff_email TEXT NOT NULL,item_key TEXT NOT NULL,target_amount REAL NOT NULL,updated_by_email TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(month_key,staff_email,item_key))").run();
+    await db.prepare("CREATE TABLE IF NOT EXISTS withdrawals(id TEXT PRIMARY KEY,order_id TEXT NOT NULL UNIQUE,reason TEXT NOT NULL,withdrawn_at TEXT NOT NULL,gross_paid REAL NOT NULL,non_refundable_amount REAL NOT NULL DEFAULT 0,refund_amount REAL NOT NULL DEFAULT 0,refund_source TEXT NOT NULL,refund_method TEXT NOT NULL,reference TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'مكتمل',created_by_email TEXT NOT NULL,created_at TEXT NOT NULL)").run();
+  })().catch(error=>{salesSchemaReady=null;throw error});
+  return salesSchemaReady;
+}
+
+// Active people a deal can belong to: the sales role, plus anyone who manages the sales team.
+export async function salesTeam(db:ReturnType<typeof operationalDb>){
+  const {results}=await db.prepare(`SELECT a.email,COALESCE(NULLIF(a.display_name,''),a.email) name FROM staff_accounts a
+    WHERE a.active=1 AND (a.permissions LIKE '%"sales.team.manage"%' OR EXISTS(SELECT 1 FROM staff_roles r WHERE r.email=a.email AND r.role='sales' AND r.active=1)) ORDER BY name`).all();
+  return results as {email:string;name:string}[];
+}
+
+// Reads «من أتمم الصفقة» and «من سلّم العميل» from a request; both are required and must be in the sales team.
+export async function readSellers(db:ReturnType<typeof operationalDb>,body:Record<string,unknown>){
+  await ensureSalesSchema(db);
+  const closedBy=String(body.closedBy||"").trim().toLowerCase(),deliveredBy=String(body.deliveredBy||"").trim().toLowerCase(),team=new Set((await salesTeam(db)).map(member=>member.email));
+  if(!team.has(closedBy)||!team.has(deliveredBy))return {ok:false as const,response:Response.json({error:"حدّد من أتمم الصفقة ومن سلّم العميل من فريق المبيعات. إن لم تظهر الخانتان فحدّث الصفحة"},{status:400})};
+  return {ok:true as const,closedBy,deliveredBy};
 }
 
 export function ensureDirectProgramSchema(db:ReturnType<typeof operationalDb>){

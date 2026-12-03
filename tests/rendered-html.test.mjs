@@ -190,7 +190,7 @@ test("treats competency assessment as a standalone service without journey or de
 test("requires a clear course name for recorded continuing education", async () => {
   const page = await read("../app/page.tsx");
   assert.match(page, /<Field label="اسم الدورة \*">/);
-  assert.match(page, /placeholder="يرجى إضافة اسم الدورة"/);
+  assert.match(page, /placeholder="اكتب اسم الدورة"/);
   assert.match(page, /isContinuingEducation && !form\.track\.trim\(\)/);
 });
 
@@ -330,13 +330,12 @@ test("renders the application shell on design tokens without invented status", a
   assert.match(css, /\.shell :is\(\.sidebar,\.topbar,\.sk-page-head\) :is\(button,input,a\):focus-visible\{outline:none;box-shadow:var\(--sk-ring\)\}/);
 });
 
-test("tracks motivational weekly targets from Saturday through Friday, week 1 from day 1", async () => {
+test("tracks motivational weekly targets from Sunday through Saturday, week 1 from day 1", async () => {
   const page = await read("../app/page.tsx");
   const css = await read("../app/globals.css");
   const api = await read("../app/api/dashboard/home/route.ts");
   const operations = await read("../app/api/_lib/operations.ts");
-  assert.match(page, /firstFridayDay=1\+\(5-monthStart\.getDay\(\)\+7\)%7/);
-  assert.match(page, /startDay\+6/);
+  assert.match(page, /const weekRanges=monthWeeks\(month\);/);
   assert.match(page, /تحدي الأسبوع/);
   assert.match(page, /\{weekdayName\(selectedWeeklyProgress\.start\)\}–\{weekdayName\(selectedWeeklyProgress\.end\)\}/);
   assert.match(page, /saveWeeklyTarget/);
@@ -1113,7 +1112,7 @@ test("warns about existing customers and records seller, store order number and 
   assert.match(page, /هذا الملف محذوف/);
   // Seller is the signed-in staff member, shown by display name in the customer file.
   assert.doesNotMatch(intake, /'غير مسند'/);
-  assert.match(intake, /competencyAssessment\?1:0,auth\.email,cohort/);
+  assert.match(intake, /competencyAssessment\?1:0,auth.email,sellers.closedBy,sellers.deliveredBy,cohort/);
   assert.match(customers, /COALESCE\(NULLIF\(sa\.display_name,''\),o\.owner\) owner/);
   assert.match(page, /<dt>سجّل الطلب<\/dt>/);
   // Store order number for سلة/عصارة goes to the payment reference, which the API caps.
@@ -1326,11 +1325,9 @@ test("computes home numbers on Riyadh days and labels where each one comes from"
   assert.match(page, /<b>\{f\.target\?`\$\{targetPercent\}%`:"—"\}<\/b>/);
   assert.match(page, /centerValue=\{String\(traineeTotal\)\} centerLabel="تسجيل"/);
   assert.match(page, /ولا تدخل رسوم المقعد\./);
-  // Weekly challenge: Saturday–Friday weeks, week 1 from day 1, so every day of the month is in one week.
-  assert.match(page, /firstFridayDay=1\+\(5-monthStart\.getDay\(\)\+7\)%7,weekRanges:Array<\{start:number;end:number\}>=\[\{start:1,end:firstFridayDay\}\];/);
-  assert.match(page, /for\(let startDay=firstFridayDay\+1;startDay<=days;startDay\+=7\)weekRanges\.push\(\{start:startDay,end:Math\.min\(startDay\+6,days\)\}\);/);
+  // Weekly challenge: the sales plan's Sunday–Saturday weeks, shared with the team board.
   assert.match(page, /weekLabels=\["الأول","الثاني","الثالث","الرابع","الخامس","السادس"\]/);
-  assert.doesNotMatch(page, /السبت–الخميس/);
+  assert.doesNotMatch(page, /السبت–الخميس|firstFridayDay/);
 });
 test("gives the finance role its core permissions on the server and in the screens", async () => {
   const page = await read("../app/page.tsx");
@@ -1340,4 +1337,74 @@ test("gives the finance role its core permissions on the server and in the scree
   assert.match(server, /auth\.roles\.includes\("finance"\)&&\["customers\.view","customers\.manage","finance\.view","finance\.total\.edit","finance\.installments\.manage","finance\.payments\.record"\]\.includes\(permission\)/);
   assert.match(page, /currentUser\.roles\.includes\("finance"\) && \["customers\.view", "customers\.manage", "finance\.view", "finance\.total\.edit", "finance\.installments\.manage", "finance\.payments\.record"\]\.includes\(permission\)/);
   assert.doesNotMatch(server, /"(sales|academy|viewer)"/);
+});
+// Loads the shared sales rules as plain JavaScript, so the arithmetic itself is tested.
+const salesPlan = async () => {
+  const ts = (await import("typescript")).default;
+  const code = ts.transpileModule(await read("../app/sales-plan.ts"), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  return import(`data:text/javascript;base64,${Buffer.from(code).toString("base64")}`);
+};
+
+test("puts every sale on its plan line", async () => {
+  const { salesProductOf, salesProducts, recordedCourses } = await salesPlan();
+  const aba = "تحليل السلوك التطبيقي", obm = "إدارة السلوك التنظيمي", ce = "التعليم المستمر";
+  for (const [program, track, delivery, expected] of [
+    [aba, "QBA", "مباشر", "aba-live"], [aba, "QASP-S", "مسجل", "aba-rec"], [aba, "ABAT", "مسجل", "abat"],
+    [obm, "P", "مسجل", "obm-p-rec"], [obm, "P", "مباشر", "obm-p-live"], [obm, "E", "مسجل", "obm-ec-rec"], [obm, "C", "مباشر", "obm-ec-live"], [obm, "غير محدد", "مسجل", "other"],
+    ["تقييم الكفاءة", "غير محدد", "خدمة", "competency"], [ce, "ACT", "مسجل", "act"], [ce, "الاقتصاد السلوكي", "مباشر", "be"], ["الاقتصاد السلوكي", "", "مسجل", "be"],
+    [ce, "انتقائية الطعام", "مباشر", "food"], [ce, "دورة PECS", "مسجل", "pecs"], [ce, "دورة قديمة", "مسجل", "ceu"], [ce, "Fact sheet", "مسجل", "ceu"],
+  ]) assert.equal(salesProductOf(program, track, delivery), expected, `${program} ${track} ${delivery}`);
+  // Every course in the form's list has its own line.
+  for (const course of recordedCourses) assert.notEqual(salesProductOf(ce, course, "مسجل"), "ceu", course);
+  assert.equal(new Set(salesProducts.map((product) => product.key)).size, salesProducts.length);
+});
+
+test("splits months into Sunday–Saturday weeks that match the sales plan", async () => {
+  const { monthWeeks } = await salesPlan();
+  // The dates in «خطة ديسمبر 26» and «خطة نوفمبر 26».
+  assert.deepEqual(monthWeeks("2026-12"), [{ start: 1, end: 5 }, { start: 6, end: 12 }, { start: 13, end: 19 }, { start: 20, end: 26 }, { start: 27, end: 31 }]);
+  assert.deepEqual(monthWeeks("2026-11"), [{ start: 1, end: 7 }, { start: 8, end: 14 }, { start: 15, end: 21 }, { start: 22, end: 28 }, { start: 29, end: 30 }]);
+  for (let year = 2026; year <= 2028; year++) for (let month = 1; month <= 12; month++) {
+    const weeks = monthWeeks(`${year}-${String(month).padStart(2, "0")}`), days = weeks.flatMap(({ start, end }) => Array.from({ length: end - start + 1 }, (_, index) => start + index));
+    assert.deepEqual(days, Array.from({ length: new Date(year, month, 0).getDate() }, (_, index) => index + 1));
+    assert.ok(weeks.length <= 6);
+  }
+});
+
+test("counts confirmed sales before tax, less refunds, and keeps pending ones apart", async () => {
+  const { summarizeSales } = await salesPlan();
+  const summary = summarizeSales([
+    { orderId: "A", day: "2026-12-05", product: "abat", amount: 599, pending: false },
+    { orderId: "B", day: "2026-12-06", product: "obm-ec-rec", amount: 4817, pending: false },
+    { orderId: "C", day: "2026-12-07", product: "act", amount: 800, pending: true },
+    { orderId: "B", day: "2026-12-31", product: "obm-ec-rec", amount: -1150, pending: false },
+  ], "2026-12");
+  assert.equal(summary.achieved, 3709.57); // (599 + 4817 − 1150) ÷ 1.15
+  assert.equal(summary.pending, 695.65);
+  assert.equal(summary.deals, 2); // B is only partly refunded
+  assert.deepEqual(summary.products, { abat: 520.87, "obm-ec-rec": 3188.7 });
+  assert.deepEqual(summary.weeks, [520.87, 4188.7, 0, 0, -1000]);
+});
+
+test("records who closed and delivered each deal and keeps targets in the managers' hands", async () => {
+  const page = await read("../app/page.tsx");
+  const intake = await read("../app/api/intake/route.ts");
+  const trials = await read("../app/api/trials/route.ts");
+  const targets = await read("../app/api/sales-targets/route.ts");
+  const operations = await read("../app/api/_lib/operations.ts");
+  // Both names are required on the server, for a registration and for a trial that subscribes.
+  for (const route of [intake, trials]) assert.match(route, /const sellers ?= ?await readSellers\(db, ?body\);\s*if ?\(!sellers\.ok\) ?return sellers\.response;/);
+  assert.match(operations, /if\(!team\.has\(closedBy\)\|\|!team\.has\(deliveredBy\)\)/);
+  assert.match(intake, /owner,closed_by_email,delivered_by_email/);
+  assert.doesNotMatch(trials, /'غير مسند'/);
+  // Writing targets or moving a deal needs the managers' permission; a seller only reads their own rows.
+  assert.equal(targets.match(/if \(!can\(auth, "sales\.team\.manage"\)\) return forbidden\(\);/g)?.length, 2);
+  assert.match(targets, /if \(!manager\) return forbidden\(\);/);
+  assert.match(targets, /const own = deals\.filter\(\(deal\) => deal\.closedBy === auth\.email\);/);
+  // Only sale payments count: instalment collections, supervision and seat fees stay out.
+  assert.match(targets, /p\.flow_type='sale' AND p\.classification_status IN \('confirmed','pending'\)/);
+  assert.match(page, /label="من أتمم الصفقة \*"/);
+  assert.match(page, /label="من سلّم العميل \*"/);
+  assert.match(page, /\(id === "sales-team" && has\("sales\.team\.manage"\)\)/);
+  assert.match(page, /recordedCourses\.map\(\(course\) => <option key=\{course\}>/);
 });

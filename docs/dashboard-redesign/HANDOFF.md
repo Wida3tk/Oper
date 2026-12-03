@@ -51,12 +51,14 @@
   reservations waiting for their assignment date. The old code moves those waiting reservations into onboarding
   at once (its old behaviour) and ignores the rest.
 
-## Where we stopped (2026-11-05): start here next
+## Where we stopped (2026-12-03): start here next
 
-- **Live = `main` = `design/phase-0-shell`.** Last release: the finance role's permissions (see below). Everything
-  is pushed and nothing is waiting on the branch.
-- **After the 2026-11-03 release:** check this month's weekly targets. They are stored by week number, and the
-  weeks now run Saturday to Friday from day 1 ([HOME-AUDIT.md](HOME-AUDIT.md)).
+- **Live = `main` = `design/phase-0-shell` = `55594d0`.** Last release: the finance role's permissions (see below).
+- **On `feature/sales-targets`, not pushed (pushing releases it):** sales targets per person
+  ([SALES-TARGETS.md](SALES-TARGETS.md)), with the steps to do after the release. Weeks become Sunday to Saturday.
+- **This repository is public.** Never commit customer data, staff targets, or the pricing and revenue sheets.
+- **Home machine:** the old checkout lost its code and `.git` (last changed 2026-11-20, cause unknown). Work is now in
+  `Documents/ChatGPT/sulukera-operations`, cloned from GitHub.
 - **Done on 2026-10-29:**
   - Phase 4 Finance ([PHASE-4-FINANCE.md](PHASE-4-FINANCE.md)): list, file layout, transfer card, and
     before/after-VAT amounts.

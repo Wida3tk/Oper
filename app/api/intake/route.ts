@@ -1,4 +1,4 @@
-import { authorize, cleanContact, ensureDirectProgramSchema, ensureFinanceClassificationSchema, findExistingCustomers, id, nextOrderNumber, operationalDb } from "../_lib/operations";
+import { authorize, cleanContact, ensureDirectProgramSchema, ensureFinanceClassificationSchema, findExistingCustomers, id, nextOrderNumber, operationalDb, readSellers } from "../_lib/operations";
 
 export const dynamic = "force-dynamic";
 
@@ -84,6 +84,8 @@ export async function POST(req: Request) {
     return Response.json({ ok: true, prospectId, customerId, trialId, endsAt }, { status: 201 });
   }
 
+  const sellers = await readSellers(db, body);
+  if (!sellers.ok) return sellers.response;
   const paymentPlan = String(body.payment || "دفع كامل");
   const purchaseDate = String(body.purchaseDate || "").trim();
   if(!/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate))return Response.json({error:"تاريخ شراء العميل مطلوب"},{status:400});
@@ -140,7 +142,7 @@ export async function POST(req: Request) {
   statements.push(db.prepare("INSERT INTO prospects(id,name,phone,email,intended_program_id,status,created_by_email,converted_customer_id,created_at,updated_at) VALUES(?,?,?,?,?,'تحول إلى عميل',?,?,?,?)").bind(prospectId,name,phone,email,programId,auth.email,customerId,now,now));
   if(!existing)statements.push(db.prepare("INSERT INTO customers(id,name,phone,email,customer_type,admitted_via,admission_source_id,created_at,updated_at) VALUES(?,?,?,?,?,'دفعة مسجلة',?,?,?)").bind(customerId,name,phone,email,seatOnly?"حجز مقعد فقط":isSupervision?"إشراف":autoAsara&&!isCompetencyService?"مكتمل":isDirectProgram?"برنامج مباشر":"مسجل",intentId,now,now));
   statements.push(
-    db.prepare("INSERT INTO orders(id,order_number,customer_id,order_type,program_id,program,track,delivery,language,purchase_source,payment_plan,base_total,discount_percent,total,paid,status,academy_status,finance_review_status,seat_reservation,competency_assessment,owner,cohort_label,scheduled_start_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(orderId,orderNumber,customerId,purchaseType,programId,program.name,track||"غير محدد",isAbat?"مسجل":delivery,orderLanguage,source,seatOnly?"رسوم مقعد":paymentPlan,baseTotal,seatOnly?0:discountPercent,contractTotal,seatOnly?0:amount,seatOnly?"حجز فقط":paymentPlan==="أقساط"?"مدفوع جزئياً":"مدفوع",autoAsara&&!isCompetencyService?"مكتمل":heldUntilAssignment?"بانتظار الإسناد":seatOnly?"غير مطبق":"تم التواصل",financeReviewStatus,hasSeatReservation?1:0,competencyAssessment?1:0,auth.email,cohort||null,startDate||null,now,now),
+    db.prepare("INSERT INTO orders(id,order_number,customer_id,order_type,program_id,program,track,delivery,language,purchase_source,payment_plan,base_total,discount_percent,total,paid,status,academy_status,finance_review_status,seat_reservation,competency_assessment,owner,closed_by_email,delivered_by_email,cohort_label,scheduled_start_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(orderId,orderNumber,customerId,purchaseType,programId,program.name,track||"غير محدد",isAbat?"مسجل":delivery,orderLanguage,source,seatOnly?"رسوم مقعد":paymentPlan,baseTotal,seatOnly?0:discountPercent,contractTotal,seatOnly?0:amount,seatOnly?"حجز فقط":paymentPlan==="أقساط"?"مدفوع جزئياً":"مدفوع",autoAsara&&!isCompetencyService?"مكتمل":heldUntilAssignment?"بانتظار الإسناد":seatOnly?"غير مطبق":"تم التواصل",financeReviewStatus,hasSeatReservation?1:0,competencyAssessment?1:0,auth.email,sellers.closedBy,sellers.deliveredBy,cohort||null,startDate||null,now,now),
     db.prepare("INSERT INTO payments(id,order_id,amount,paid_at,status,method,reference,proof_asset_key,flow_type,classification_status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(paymentId,orderId,amount,paidAt,"مسجلة",method,reference,proofAssetKey,seatOnly?"seat_fee":isSupervision?"collection":"sale",classificationStatus,now),
     db.prepare("INSERT INTO payment_intents(id,prospect_id,program_id,purchase_type,amount,method,reference,proof_asset_key,status,resulting_customer_id,resulting_order_id,created_by_email,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(intentId,prospectId,programId,purchaseType,amount,method,reference,proofAssetKey,paymentIntentStatus,customerId,orderId,auth.email,now,now)
   );

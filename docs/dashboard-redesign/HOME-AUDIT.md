@@ -55,6 +55,8 @@ All of these match the independent calculation for October and November:
   Saturday, and every Friday, fell in no week.
   - October: 12,800 of 55,790 in sales sat outside every week.
   - November: 1–6 Nov was in no week.
+- **Since 2026-12-03** weeks run Sunday to Saturday, to match the sales plan ([SALES-TARGETS.md](SALES-TARGETS.md)).
+  The rest of this section describes the November rule.
 - **Now.** Weeks run **Saturday to Friday**. **Week 1 starts on day 1** and ends on the first Friday, so a month
   has up to 6 weeks (the label «السادس» was added; the target API already accepts week 6).
 - **Check.** Over January 2026 to December 2027, every day falls in exactly one week. Every week after the first

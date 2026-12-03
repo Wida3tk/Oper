@@ -1,4 +1,4 @@
-import { authorize, can, ensureOrderNumberSchema, id, operationalDb } from "../_lib/operations";
+import { authorize, can, ensureOrderNumberSchema, ensureSalesSchema, id, operationalDb } from "../_lib/operations";
 
 export const dynamic = "force-dynamic";
 
@@ -6,11 +6,14 @@ export async function GET(req: Request) {
   const auth = await authorize(req, ["sales", "finance", "academy", "viewer"]);
   if (!auth.ok) return auth.response;
   await ensureOrderNumberSchema(operationalDb());
+  await ensureSalesSchema(operationalDb());
 
   const { results } = await operationalDb().prepare(`
     SELECT c.id,c.name,c.phone,c.email,c.customer_type,c.admitted_via,
            COALESCE(o.created_at,c.created_at) created_at,
            o.id order_id,o.order_number,o.program,o.track,o.delivery,o.purchase_source source,COALESCE(NULLIF(sa.display_name,''),o.owner) owner,
+           (SELECT COALESCE(NULLIF(s.display_name,''),s.email) FROM staff_accounts s WHERE s.email=o.closed_by_email) closed_by,
+           (SELECT COALESCE(NULLIF(s.display_name,''),s.email) FROM staff_accounts s WHERE s.email=o.delivered_by_email) delivered_by,
            o.academy_status state,o.status order_status,o.paid,o.total,o.cohort_label,o.scheduled_start_date,
            (SELECT MIN(r.assignment_date) FROM seat_reservations r WHERE r.order_id=o.id AND r.converted_enrollment_id IS NULL AND r.status IN ('بانتظار الإسناد','حجز فقط')) assignment_date,
            CASE WHEN o.seat_reservation=1 THEN COALESCE((SELECT MAX(r.fee_amount) FROM seat_reservations r WHERE r.order_id=o.id AND r.reservation_kind IN ('حجز مقعد','إشراف','حجز مع تسجيل','حجز مقعد فقط')),0) ELSE 0 END seat_fee,

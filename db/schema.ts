@@ -72,6 +72,8 @@ export const orders = sqliteTable("orders", {
   financeReviewStatus: text("finance_review_status").notNull().default("not_required"),
   academyStatus: text("academy_status").notNull(),
   owner: text("owner").notNull().default("غير مسند"),
+  closedByEmail: text("closed_by_email"),
+  deliveredByEmail: text("delivered_by_email"),
   competency: integer("competency", { mode: "boolean" }).notNull().default(false),
   seatReservation: integer("seat_reservation", { mode: "boolean" }).notNull().default(false),
   cohortLabel: text("cohort_label"),

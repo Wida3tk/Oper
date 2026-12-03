@@ -56,6 +56,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { FaWhatsapp } from "react-icons/fa6";
+import { monthWeeks, recordedCourses, salesProducts, type SalesEntry, type SalesSummary } from "./sales-plan";
 
 type View =
   | "dashboard"
@@ -64,6 +65,7 @@ type View =
   | "reservations"
   | "program-activation"
   | "trainee-progress"
+  | "sales-team"
   | "contact"
   | "registration"
   | "assignment"
@@ -89,6 +91,7 @@ type NavIcon =
   | "progress"
   | "b2b"
   | "partnerships"
+  | "sales"
   | "reports";
 type NavItem = [View, string, NavIcon, number?];
 const navIcons: Record<NavIcon, LucideIcon> = {
@@ -105,6 +108,7 @@ const navIcons: Record<NavIcon, LucideIcon> = {
   progress: ChartNoAxesCombined,
   b2b: BriefcaseBusiness,
   partnerships: Handshake,
+  sales: Target,
   reports: FileChartColumn,
 };
 function BrandMark({ withText = true }: { withText?: boolean }) {
@@ -145,6 +149,7 @@ const navGroups: {
       ["dashboard", "الرئيسية", "dashboard"],
       ["work", "مركز العمليات", "tasks"],
       ["trainee-progress", "تقدم المتدربين", "progress"],
+      ["sales-team", "فريق المبيعات", "sales"],
     ],
   },
   {
@@ -338,6 +343,7 @@ const titles: Record<View, [string, string]> = {
   ],
   "program-activation": ["تفعيل البرامج", "برامج التعليم المستمر المباشرة الجاهزة للتفعيل"],
   "trainee-progress": ["تقدم المتدربين", "متابعة مراحل متدربي شهادة إدارة السلوك التنظيمي بعد التفعيل"],
+  "sales-team": ["فريق المبيعات", "أهداف الفريق الشهرية والأسبوعية، ومن أتمم كل صفقة"],
   contact: ["تسليم العميل", "تسجيل بيانات العميل ومتابعة عملاء التجربة"],
   registration: [
     "تهيئة العميل",
@@ -660,6 +666,8 @@ function OperationsApp({b2bPortal=false}:{b2bPortal?:boolean}) {
     delivery?: string;
     createdAt?: string;
     journeyStatus?: string;
+    closedBy?: string;
+    deliveredBy?: string;
   };
   const selectedJourney = customerJourneyStages[String(selectedDetails.journeyStatus || "")];
   const sar = (value: number) => `${Number(value || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ر.س`;
@@ -676,6 +684,7 @@ function OperationsApp({b2bPortal=false}:{b2bPortal?:boolean}) {
   const canOpen = (id: View) =>
     ["dashboard", "work"].includes(id) ||
     (id === "trainee-progress" && (has("customers.view") || has("programs.activate"))) ||
+    (id === "sales-team" && has("sales.team.manage")) ||
     (id === "customers" && has("customers.view")) ||
     (["contact", "registration"].includes(id) && has("customers.manage")) ||
     (["assignment", "program-activation"].includes(id) && has("programs.activate")) ||
@@ -982,11 +991,13 @@ function OperationsApp({b2bPortal=false}:{b2bPortal?:boolean}) {
           </header>
           {view === "dashboard" && (
             <>
+              {currentUser.roles.includes("sales") && <div className="ops-home sp-mine"><MySales /></div>}
               <HomeDashboard onOpenTasks={() => setView("work")} onOpenCustomers={()=>setView("customers")} onOpenFinance={()=>{setFinanceReviewFilter("الكل");setView("finance")}} onOpenFinanceReview={(kind) => { setFinanceReviewFilter(kind); setView("finance"); }} />
             </>
           )}
           {view === "work" && <LiveWork onNavigate={go} onOpenCustomer={open} currentEmail={currentUser.email} />}
           {view === "trainee-progress" && <TraineeProgress canManage={currentUser.roles.includes("admin") || currentUser.roles.includes("academy")} />}
+          {view === "sales-team" && <SalesTeam />}
           {view === "customers" && <LiveCustomers query={query} open={open} />}
           {view === "program-activation" && <LiveAcademy focus="program-activation" canManagePaymentReference={currentUser.roles.some((role) => ["admin", "sales", "finance"].includes(role))} canAdvance={canAdvanceEnrollments} />}
           {view === "contact" && (
@@ -1079,6 +1090,8 @@ function OperationsApp({b2bPortal=false}:{b2bPortal?:boolean}) {
                   <div><dt>المسار</dt><dd>{selected.track}</dd></div>
                   <div><dt>قناة الشراء</dt><dd>{selected.source}</dd></div>
                   <div><dt>سجّل الطلب</dt><dd>{!selected.owner || selected.owner === "غير مسند" ? "غير مسجَّل" : selected.owner}</dd></div>
+                  <div><dt>أتمم الصفقة</dt><dd>{selectedDetails.closedBy || "غير مسجَّل"}</dd></div>
+                  <div><dt>سلّم العميل</dt><dd>{selectedDetails.deliveredBy || "غير مسجَّل"}</dd></div>
                   <div><dt>رقم الطلب</dt><dd>{selectedDetails.orderId || "—"}</dd></div>
                   {selectedDetails.delivery !== "مسجل" && !selected.program.includes("الإشراف") && <div className="customer-cohort-field"><dt>رقم الدفعة</dt><dd>{selected.cohort && selected.cohort !== "—" ? selected.cohort : "غير متاح"}{has("customers.manage") && <CustomerCohortEditor customer={selectedDetails} onSaved={(cohort) => { setSelected({...selected,cohort} as typeof selected); setPeople((current) => current.map((item) => item.id === selected.id ? {...item,cohort} : item)); window.dispatchEvent(new CustomEvent("sulukera:data-changed")); }} />}</dd></div>}
                 </dl>
@@ -1774,7 +1787,11 @@ function Registration({ done }: { done: () => void }) {
     seatFee: "",
     competencyAssessment: "لا",
     priceEdited: false,
+    otherCourse: false,
+    closedBy: "",
+    deliveredBy: "",
   });
+  const [sellers, setSellers] = useState<Seller[]>([]);
   const [proof, setProof] = useState({ name: "", data: "" });
   const blankForm = useRef(form);
   const todayISO = new Date().toLocaleDateString("en-CA");
@@ -1791,6 +1808,13 @@ function Registration({ done }: { done: () => void }) {
             program: selected.name,
             track: selected.tracks?.[0]?.name || "",
           }));
+      })
+      .catch((e) => setSaveError(e.message));
+    loadSellers()
+      .then(({ sellers: team, me }) => {
+        setSellers(team);
+        blankForm.current = { ...blankForm.current, closedBy: me, deliveredBy: me };
+        setForm((f) => ({ ...f, closedBy: f.closedBy || me, deliveredBy: f.deliveredBy || me }));
       })
       .catch((e) => setSaveError(e.message));
   }, []);
@@ -1818,6 +1842,7 @@ function Registration({ done }: { done: () => void }) {
         competencyAssessment: "لا",
         contractTotal: "",
         priceEdited: false,
+        otherCourse: false,
       }));
     }
   };
@@ -1895,6 +1920,8 @@ function Registration({ done }: { done: () => void }) {
     reader.onerror = () => setSaveError("تعذر قراءة صورة التحويل");
     reader.readAsDataURL(file);
   };
+  // A trial has no deal yet; the two names are asked for when it turns into a subscription.
+  const missingSellers = form.journey !== "تجربة" && (!form.closedBy || !form.deliveredBy);
   const missingProof =
     form.journey !== "تجربة" &&
     directPayment &&
@@ -1939,6 +1966,10 @@ function Registration({ done }: { done: () => void }) {
               ? "يرجى إضافة اسم الدورة"
               : `يلزم تحديد البرنامج والمسار ونمط البرنامج${isObm ? " واللغة" : ""}`,
       );
+      return;
+    }
+    if (step === 2 && missingSellers) {
+      setSaveError("يلزم تحديد من أتمم الصفقة ومن سلّم العميل");
       return;
     }
     if (step === 3 && form.journey !== "تجربة") {
@@ -1996,6 +2027,11 @@ function Registration({ done }: { done: () => void }) {
           ? "يلزم إدخال تاريخ بدء البرنامج وتاريخ إسناد صحيحين"
           : "يلزم استكمال خيارات البرنامج والدفعة",
       );
+      setStep(2);
+      return;
+    }
+    if (missingSellers) {
+      setSaveError("يلزم تحديد من أتمم الصفقة ومن سلّم العميل");
       setStep(2);
       return;
     }
@@ -2241,6 +2277,7 @@ function Registration({ done }: { done: () => void }) {
                           ? selectedProgram?.tracks?.[0]?.name || ""
                           : ""
                         : current.track,
+                      otherCourse: false,
                       seatReserved:
                         e.target.value === "مباشر"
                           ? current.seatReserved
@@ -2263,7 +2300,12 @@ function Registration({ done }: { done: () => void }) {
               )}
               {isContinuingEducation && form.delivery === "مسجل" && (
                 <Field label="اسم الدورة *">
-                  <input required value={form.track} onChange={(e) => set("track", e.target.value)} placeholder="يرجى إضافة اسم الدورة" />
+                  <select required value={form.otherCourse ? "other" : form.track} onChange={(e) => setForm((current) => ({ ...current, otherCourse: e.target.value === "other", track: e.target.value === "other" ? "" : e.target.value }))}>
+                    <option value="" disabled>اختر الدورة</option>
+                    {recordedCourses.map((course) => <option key={course}>{course}</option>)}
+                    <option value="other">دورة أخرى</option>
+                  </select>
+                  {form.otherCourse && <input required aria-label="اسم الدورة الأخرى" value={form.track} onChange={(e) => set("track", e.target.value)} placeholder="اكتب اسم الدورة" />}
                 </Field>
               )}
               {seatReservationEligible && (
@@ -2350,6 +2392,8 @@ function Registration({ done }: { done: () => void }) {
                   />
                 </Field>
               )}
+              {form.journey !== "تجربة" && <SellerSelect label="من أتمم الصفقة *" help="تُحسب الصفقة في هدفه" value={form.closedBy} sellers={sellers} onChange={(email) => set("closedBy", email)} />}
+              {form.journey !== "تجربة" && <SellerSelect label="من سلّم العميل *" help="للمتابعة فقط، لا يدخل في الهدف" value={form.deliveredBy} sellers={sellers} onChange={(email) => set("deliveredBy", email)} />}
             </div>
             {scheduledJourney ? (
               <div className="hint required-hint">
@@ -2764,6 +2808,8 @@ function Registration({ done }: { done: () => void }) {
           <div><dt>النمط</dt><dd>{deliveryLabel}{isObm && !isSupervision && form.language ? ` · ${form.language}` : ""}</dd></div>
           {scheduledJourney && <div><dt>الدفعة</dt><dd>{form.cohort || "—"}</dd></div>}
           <div><dt>مصدر الشراء</dt><dd>{form.source}{directPayment ? ` · ${form.method}` : ""}</dd></div>
+          {form.journey !== "تجربة" && <div><dt>أتمم الصفقة</dt><dd>{sellers.find((seller) => seller.email === form.closedBy)?.name || "—"}</dd></div>}
+          {form.journey !== "تجربة" && <div><dt>سلّم العميل</dt><dd>{sellers.find((seller) => seller.email === form.deliveredBy)?.name || "—"}</dd></div>}
         </dl>
         {form.journey !== "تجربة" && (
           <div className="rg-receipt" aria-label="الملخص المالي">
@@ -3143,6 +3189,8 @@ const activityVerbs:Record<string,(actor:string)=>string>={
  UPDATE_TASK:actor=>`حدّث ${actor} إجراءً تشغيليًا`,
  RECONCILE_PAYMENT:actor=>`راجع ${actor} عملية سداد`,
  RECORD_PAYMENT:actor=>`سجّل ${actor} دفعة جديدة`,
+ UPDATE_SALES_TARGETS:actor=>`حدّث ${actor} أهداف فريق المبيعات`,
+ ASSIGN_SALE:actor=>`حدّد ${actor} من أتمم الصفقة`,
  AUTO_ASSIGN_RESERVATION:()=>"نقل النظام العميل تلقائيًا إلى التهيئة",
 };
 const activitySentence=(item:HomeData["activity"][number])=>{
@@ -3156,9 +3204,7 @@ function HomeDashboard({onOpenTasks,onOpenCustomers,onOpenFinance,onOpenFinanceR
  if(!data)return loading?<HomeDashboardSkeleton/>:<LiveState loading={false} error={error} empty/>;
  const f=data.finance,days=new Date(Number(month.slice(0,4)),Number(month.slice(5,7)),0).getDate(),raw=Array.from({length:days},(_,index)=>{const key=`${month}-${String(index+1).padStart(2,"0")}`;return f?.daily.find(row=>row.day===key)||{day:key,sales:0,collections:0}});
  let runningSales=0,runningCollections=0;const chart=raw.map(row=>mode==="daily"?row:{...row,sales:runningSales+=row.sales,collections:runningCollections+=row.collections}),rawMax=Math.max(1,...chart.flatMap(row=>[row.sales,row.collections]),mode==="cumulative"?Number(f?.target||0):0),magnitude=10**Math.floor(Math.log10(rawMax)),chartMax=Math.ceil(rawMax/magnitude*2)/2*magnitude,money=(value:number)=>Number(value||0).toLocaleString("en-US",{maximumFractionDigits:2}),compactMoney=(value:number)=>value>=1000?`${Number((value/1000).toFixed(value>=10000?0:1))}K`:money(value),targetPercent=f?.target?Math.round(f.sales/f.target*100):0,targetRatio=Math.min(100,Math.max(0,targetPercent)),activeDays=raw.filter(row=>row.sales>0||row.collections>0).length,peak=raw.reduce((best,row)=>row.sales+row.collections>best.sales+best.collections?row:best,raw[0]),chartTicks=[chartMax,chartMax*.75,chartMax*.5,chartMax*.25,0];
- // Weeks run Saturday to Friday. Week 1 starts on day 1 and ends on the first Friday, so every day of the month is in exactly one week.
- const monthStart=new Date(`${month}-01T12:00:00`),firstFridayDay=1+(5-monthStart.getDay()+7)%7,weekRanges:Array<{start:number;end:number}>=[{start:1,end:firstFridayDay}];
- for(let startDay=firstFridayDay+1;startDay<=days;startDay+=7)weekRanges.push({start:startDay,end:Math.min(startDay+6,days)});
+ const weekRanges=monthWeeks(month);
  const todayKey=now.toLocaleDateString("en-CA");
  // Cumulative lines stop at today: later days have no movement yet, and a flat line there would read as a stall.
  const lastTrendIndex=month<todayKey.slice(0,7)?days-1:month===todayKey.slice(0,7)?Number(todayKey.slice(8,10))-1:-1,trendX=(index:number)=>days-index-.5,trendY=(value:number)=>100-Math.max(0,value)/chartMax*100,trendPath=(key:"sales"|"collections")=>chart.slice(0,lastTrendIndex+1).map((row,index)=>`${index?"L":"M"}${trendX(index)},${trendY(row[key])}`).join(" "),salesArea=lastTrendIndex>=0?`${trendPath("sales")} L${trendX(lastTrendIndex)},100 L${trendX(0)},100 Z`:"";
@@ -3786,6 +3832,8 @@ function LiveCustomers({
               createdAt: String(row.created_at || ""),
               // The order's academy_status moves with every enrollment transition, so it drives the journey.
               journeyStatus: String(row.state || ""),
+              closedBy: String(row.closed_by || ""),
+              deliveredBy: String(row.delivered_by || ""),
             };
           }),
         ),
@@ -4241,13 +4289,16 @@ function LegacyLiveWork() {
   );
 }
 
-type PendingTrialDecision = { row: LiveTrial; action: "subscribe" | "not_interested"; label: string };
+type PendingTrialDecision = { row: LiveTrial; action: "subscribe" | "not_interested"; label: string; closedBy?: string; deliveredBy?: string };
 function TrialHandoff({ canDecide }: { canDecide: boolean }) {
   const [rows, setRows] = useState<LiveTrial[]>([]),
     [loaded, setLoaded] = useState(false),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [pendingDecision, setPendingDecision] = useState<PendingTrialDecision | null>(null),
+    [sellers, setSellers] = useState<Seller[]>([]),
+    [me, setMe] = useState(""),
+    [subscribing, setSubscribing] = useState<{ id: string; closedBy: string; deliveredBy: string } | null>(null),
     [programFilter, setProgramFilter] = useState("الكل"),
     [statusFilter, setStatusFilter] = useState("الكل");
   const decisionTimer = useRef<ReturnType<typeof setTimeout> | null>(null), pendingRef = useRef<PendingTrialDecision | null>(null);
@@ -4274,7 +4325,7 @@ function TrialHandoff({ canDecide }: { canDecide: boolean }) {
       await apiJson("/api/trials", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ trialId: decision.row.id, action: decision.action }),
+        body: JSON.stringify({ trialId: decision.row.id, action: decision.action, closedBy: decision.closedBy, deliveredBy: decision.deliveredBy }),
         keepalive,
       });
       window.dispatchEvent(new CustomEvent("sulukera:data-changed"));
@@ -4300,10 +4351,14 @@ function TrialHandoff({ canDecide }: { canDecide: boolean }) {
       flush();
     };
   }, []);
-  const decide = (row: LiveTrial, action: "subscribe" | "not_interested") => {
+  useEffect(() => {
+    if (canDecide) loadSellers().then((data) => { setSellers(data.sellers); setMe(data.me); }).catch((e) => setError((e as Error).message));
+  }, [canDecide]);
+  const decide = (row: LiveTrial, action: "subscribe" | "not_interested", people: { closedBy?: string; deliveredBy?: string } = {}) => {
     if (!canDecide) return;
+    setSubscribing(null);
     if (pendingRef.current) void commitDecision(pendingRef.current);
-    const decision = { row, action, label: action === "subscribe" ? "اشتراك ونقل إلى التهيئة" : "غير مهتم" };
+    const decision = { row, action, label: action === "subscribe" ? "اشتراك ونقل إلى التهيئة" : "غير مهتم", ...people };
     pendingRef.current = decision;
     setPendingDecision(decision);
     decisionTimer.current = setTimeout(() => { if (pendingRef.current === decision) void commitDecision(decision); }, 6000);
@@ -4351,9 +4406,14 @@ function TrialHandoff({ canDecide }: { canDecide: boolean }) {
           <div className="tr-contact"><span dir="ltr">{row.phone || "غير مسجل"}</span><small dir="ltr">{row.email || "دون بريد"}</small></div>
           <div className="tr-period"><em className={`oc-due ${chip.tone}`}>{chip.label}</em><small>تنتهي {new Date(row.ends_at).toLocaleDateString("en-GB", { timeZone: "Asia/Riyadh" })}</small></div>
           {canDecide && <div className="tr-actions">
-            <button type="button" className="oh-btn primary" onClick={() => decide(row, "subscribe")}>اشتراك ونقل إلى التهيئة</button>
+            <button type="button" className="oh-btn primary" aria-expanded={subscribing?.id === row.id} onClick={() => setSubscribing(subscribing?.id === row.id ? null : { id: row.id, closedBy: me, deliveredBy: me })}>اشتراك ونقل إلى التهيئة</button>
             <button type="button" className="oh-btn danger" onClick={() => decide(row, "not_interested")}>غير مهتم</button>
           </div>}
+          {subscribing?.id === row.id && <form className="tr-sellers" onSubmit={(event) => { event.preventDefault(); decide(row, "subscribe", { closedBy: subscribing.closedBy, deliveredBy: subscribing.deliveredBy }); }}>
+            <SellerSelect label="من أتمم الصفقة *" value={subscribing.closedBy} sellers={sellers} onChange={(closedBy) => setSubscribing({ ...subscribing, closedBy })} />
+            <SellerSelect label="من سلّم العميل *" value={subscribing.deliveredBy} sellers={sellers} onChange={(deliveredBy) => setSubscribing({ ...subscribing, deliveredBy })} />
+            <button type="submit" className="oh-btn primary">تأكيد الاشتراك</button>
+          </form>}
         </li>;
       })}</ul> : <div className="oh-empty">لا توجد تجارب تطابق التصفية الحالية.</div>}
       {pendingDecision && <div className="ac-undo" role="status"><Check size={16} aria-hidden="true" /><span>«{pendingDecision.label}» لـ <b>{pendingDecision.row.customer_name}</b></span><button type="button" onClick={undoDecision}>تراجع</button></div>}
@@ -5286,6 +5346,7 @@ function Users() {
     "finance.installments.manage": "إضافة ومتابعة الأقساط",
     "finance.payments.record": "تسجيل الدفعات ومراجعها",
     "reports.view": "عرض التقارير",
+    "sales.team.manage": "إدارة فريق المبيعات وأهدافه",
     "users.manage": "إدارة المستخدمين",
     "b2b.view": "عرض الأعمال والشراكات",
     "b2b.manage": "إدارة الجهات وفرص الأعمال",
@@ -6864,6 +6925,155 @@ function FormHead({
 }
 type ExistingCustomer = { id: string; name: string; phone: string; email: string; deleted: boolean };
 // Intake attaches the order to the first match and keeps that file's name, phone and email; this says so before saving.
+type Seller = { email: string; name: string };
+type SalesDeal = SalesEntry & { orderNumber: string; customer: string; program: string; track: string; delivery: string; closedBy: string; deliveredBy: string };
+type MySalesData = { month: string; target: number; targets: Record<string, number>; weekTargets: number[]; summary: SalesSummary; deals: Pick<SalesDeal, "orderId" | "orderNumber" | "customer" | "product" | "day" | "amount" | "pending">[] };
+type SalesTeamData = { month: string; team: Seller[]; members: { email: string; name: string; targets: Record<string, number>; summary: SalesSummary }[]; weekTargets: number[]; summary: SalesSummary; unassigned: SalesSummary; deals: SalesDeal[] };
+const weekNames = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس"];
+const planAmount = (value: number) => Number(value || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
+const productLabel = (key: string) => salesProducts.find((product) => product.key === key)?.label || key;
+const planTotal = (values: Record<string, number | string>) => Object.values(values).reduce<number>((sum, value) => sum + Number(value || 0), 0);
+// The sales team's names, with the signed-in person first in mind: they are the default when they belong to the team.
+async function loadSellers() {
+  const data = await apiJson("/api/sales-targets?view=sellers") as { sellers: Seller[]; me: string }, me = data.sellers.some((seller) => seller.email === data.me) ? data.me : "";
+  return { sellers: data.sellers, me };
+}
+function SellerSelect({ label, help, value, sellers, onChange }: { label: string; help?: string; value: string; sellers: Seller[]; onChange: (email: string) => void }) {
+  return <Field label={label}>
+    <select required value={value} onChange={(event) => onChange(event.target.value)}>
+      <option value="" disabled>اختر من فريق المبيعات</option>
+      {sellers.map((seller) => <option key={seller.email} value={seller.email}>{seller.name}</option>)}
+    </select>
+    {help && <small className="field-help">{help}</small>}
+  </Field>;
+}
+function PlanBar({ label, hint, value, target }: { label: string; hint?: string; value: number; target: number }) {
+  const percent = sharePct(value, target);
+  return <div className="sp-bar">
+    <p><span>{label}{hint && <small>{hint}</small>}</span><b>{planAmount(value)}{target > 0 && <small> من {planAmount(target)}</small>}</b><em>{target > 0 ? `${percent}%` : "دون هدف"}</em></p>
+    <i aria-hidden="true"><u className={target > 0 && percent >= 100 ? "done" : undefined} style={{ width: `${Math.min(100, percent)}%` }} /></i>
+  </div>;
+}
+// A seller's own month: their targets, what they achieved, and the deals behind it.
+function MySales() {
+  const currentMonth = riyadhToday().slice(0, 7), [month, setMonth] = useState(currentMonth), [data, setData] = useState<MySalesData | null>(null), [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    apiJson(`/api/sales-targets?month=${month}`).then((result) => { if (active) { setData(result); setError(""); } }).catch((e) => { if (active) setError((e as Error).message); });
+    return () => { active = false; };
+  }, [month]);
+  if (!data) return error ? <div className="oh-alert" role="alert">{error}</div> : null;
+  // Nothing to show until a manager sets a target or a deal is recorded for this person.
+  if (month === currentMonth && !data.target && !data.deals.length) return null;
+  const { summary } = data, weeks = monthWeeks(data.month), today = Number(riyadhToday().slice(8, 10)), thisWeek = data.month === currentMonth ? weeks.findIndex((week) => today >= week.start && today <= week.end) : -1, keys = salesProducts.map((product) => product.key).filter((key) => data.targets[key] || summary.products[key]);
+  return <section className="oh-panel sp-panel" aria-labelledby="sp-mine-title">
+    <header className="oh-panel-head"><span className="oh-icon"><Target size={18} /></span><div><h3 id="sp-mine-title">أهدافي</h3><p>الدفعات الأولى والكاملة المعتمدة للصفقات التي أتممتها، بالريال بدون ضريبة.</p></div><label className="oh-month"><CalendarDays size={16} aria-hidden="true" /><span className="sr-only">شهر الأهداف</span><input type="month" value={month} onChange={(event) => event.target.value && setMonth(event.target.value)} /></label></header>
+    {error && <div className="oh-alert sp-alert" role="alert">{error}</div>}
+    <div className="sp-stats">
+      <p><span>هدف الشهر</span><b>{data.target ? planAmount(data.target) : "—"}</b><small>{data.target ? "ر.س بدون ضريبة" : "لم يُحدَّد هدف لهذا الشهر"}</small></p>
+      <p><span>المحقق</span><b>{planAmount(summary.achieved)}</b><small>{data.target ? `${sharePct(summary.achieved, data.target)}% من الهدف · ` : ""}عدد الصفقات {summary.deals}</small></p>
+      <p><span>المتبقي</span><b>{data.target ? planAmount(Math.max(0, data.target - summary.achieved)) : "—"}</b><small>{data.target && summary.achieved >= data.target ? "تم تحقيق الهدف" : "للوصول إلى هدف الشهر"}</small></p>
+      <p><span>بانتظار المالية</span><b>{planAmount(summary.pending)}</b><small>يدخل في المحقق بعد الاعتماد</small></p>
+    </div>
+    <div className="sp-columns">
+      <div><h4>حسب البرنامج</h4>{keys.length ? keys.map((key) => <PlanBar key={key} label={productLabel(key)} value={summary.products[key] || 0} target={data.targets[key] || 0} />) : <p className="oh-empty">لا توجد بنود لهذا الشهر.</p>}</div>
+      <div><h4>حسب الأسبوع</h4>{weeks.map((week, index) => <PlanBar key={week.start} label={`الأسبوع ${weekNames[index]}`} hint={`${week.start}–${week.end}${index === thisWeek ? " · الحالي" : ""}`} value={summary.weeks[index]} target={data.weekTargets[index]} />)}{data.weekTargets.some(Boolean) && <small className="sp-note">هدف الأسبوع هو حصتك من هدف الفريق، بنسبة هدفك الشهري.</small>}</div>
+    </div>
+    <details className="sp-deals"><summary>الصفقات المحسوبة لك <span className="oc-seg-count">{data.deals.length}</span></summary>
+      {data.deals.length ? <ul>{data.deals.map((deal, index) => <li key={`${deal.orderId}-${index}`}><span><b>{deal.customer}</b><small><bdi>{deal.orderNumber}</bdi> · <bdi dir="rtl">{productLabel(deal.product)}</bdi></small></span><time dir="ltr">{deal.day}</time><em className={`cu-status ${deal.amount < 0 ? "danger" : deal.pending ? "warning" : "success"}`}>{deal.amount < 0 ? "استرداد" : deal.pending ? "بانتظار المالية" : "محسوبة"}</em><strong dir="ltr">{planAmount(withoutVat(deal.amount))}</strong></li>)}</ul> : <p className="oh-empty">لا توجد صفقات في هذا الشهر.</p>}
+    </details>
+  </section>;
+}
+type PlanDraft = { members: Record<string, Record<string, string>>; weeks: string[] };
+// The sales managers' board: set the month's plan, compare people, and say who closed each deal.
+function SalesTeam() {
+  const [month, setMonth] = useState(riyadhToday().slice(0, 7)), [data, setData] = useState<SalesTeamData | null>(null), [reload, setReload] = useState(0), [error, setError] = useState(""), [message, setMessage] = useState(""), [saving, setSaving] = useState(false), [draft, setDraft] = useState<PlanDraft | null>(null), [dealFilter, setDealFilter] = useState("الكل");
+  useEffect(() => {
+    let active = true;
+    apiJson(`/api/sales-targets?view=team&month=${month}`).then((result) => { if (active) { setData(result); setError(""); } }).catch((e) => { if (active) setError((e as Error).message); });
+    return () => { active = false; };
+  }, [month, reload]);
+  if (!data) return error ? <div className="oh-alert" role="alert">{error}</div> : <div className="oh-empty" role="status">جارٍ تحميل فريق المبيعات…</div>;
+  const weeks = monthWeeks(data.month), nameOf = (email: string) => data.members.find((member) => member.email === email)?.name || data.team.find((member) => member.email === email)?.name || email;
+  const draftOf = (source: SalesTeamData): PlanDraft => ({ members: Object.fromEntries(source.members.filter((member) => planTotal(member.targets) > 0).map((member) => [member.email, Object.fromEntries(Object.entries(member.targets).map(([key, value]) => [key, String(value)]))])), weeks: weeks.map((_, index) => String(source.weekTargets[index] || "")) });
+  const copyPrevious = async () => {
+    const [year, number] = data.month.split("-").map(Number), previous = new Date(Date.UTC(year, number - 2, 1)).toISOString().slice(0, 7);
+    setSaving(true); setError(""); setMessage("");
+    try {
+      const source = await apiJson(`/api/sales-targets?view=team&month=${previous}`) as SalesTeamData, next = draftOf(source), team = new Set(data.team.map((member) => member.email));
+      // People who have left the team don't carry into a new month.
+      next.members = Object.fromEntries(Object.entries(next.members).filter(([email]) => team.has(email)));
+      if (!Object.keys(next.members).length && !next.weeks.some(Boolean)) setError("لا توجد أهداف محفوظة في الشهر الماضي");
+      else { setDraft(next); setMessage("نُسخت أهداف الشهر الماضي. راجعها ثم احفظ."); }
+    } catch (e) { setError((e as Error).message); } finally { setSaving(false); }
+  };
+  const save = async () => {
+    if (!draft) return;
+    setSaving(true); setError(""); setMessage("");
+    try {
+      await apiJson("/api/sales-targets", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ month: data.month, members: Object.entries(draft.members).map(([email, targets]) => ({ email, targets })), weeks: draft.weeks }) });
+      setDraft(null); setMessage("تم حفظ أهداف الشهر."); setReload((value) => value + 1);
+    } catch (e) { setError((e as Error).message); } finally { setSaving(false); }
+  };
+  const assign = async (deal: SalesDeal, change: { closedBy?: string; deliveredBy?: string }) => {
+    setSaving(true); setError(""); setMessage("");
+    try {
+      await apiJson("/api/sales-targets", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ orderId: deal.orderId, closedBy: change.closedBy ?? deal.closedBy, deliveredBy: change.deliveredBy ?? deal.deliveredBy }) });
+      setMessage(`تم تحديث صفقة ${deal.customer}.`); setReload((value) => value + 1);
+    } catch (e) { setError((e as Error).message); } finally { setSaving(false); }
+  };
+  const columns = draft ? Object.keys(draft.members) : data.members.map((member) => member.email), member = (email: string) => data.members.find((item) => item.email === email);
+  const targetOf = (email: string, key: string) => Number((draft ? draft.members[email]?.[key] : member(email)?.targets[key]) || 0), achievedOf = (email: string, key: string) => member(email)?.summary.products[key] || 0;
+  const memberTarget = (email: string) => planTotal((draft ? draft.members[email] : member(email)?.targets) || {}), monthTarget = columns.reduce((sum, email) => sum + memberTarget(email), 0), weekTotal = (draft ? draft.weeks : data.weekTargets).reduce<number>((sum, value) => sum + Number(value || 0), 0);
+  const products = salesProducts.filter((product) => draft ? product.key !== "other" : columns.some((email) => targetOf(email, product.key) || achievedOf(email, product.key))), addable = draft ? data.team.filter((person) => !draft.members[person.email]) : [];
+  const unassigned = data.deals.filter((deal) => !deal.closedBy), shownDeals = data.deals.filter((deal) => dealFilter === "الكل" || (dealFilter === "دون صاحب" ? !deal.closedBy : deal.closedBy === dealFilter));
+  const optionsFor = (current: string) => current && !data.team.some((person) => person.email === current) ? [...data.team, { email: current, name: nameOf(current) }] : data.team;
+  return <div className="ops-home ops-sales" aria-busy={saving}>
+    <header className="oh-masthead">
+      <div><span className="oh-eyebrow">خطة المبيعات</span><h2>فريق المبيعات</h2><p>المحقق هو الدفعات الأولى والكاملة المعتمدة بدون ضريبة، بعد خصم الاسترداد. تحصيل الأقساط ورسوم المقاعد لا تدخل.</p></div>
+      <label className="oh-month"><CalendarDays size={16} aria-hidden="true" /><span className="sr-only">شهر الخطة</span><input type="month" disabled={Boolean(draft)} value={month} onChange={(event) => { if (event.target.value) { setMonth(event.target.value); setMessage(""); } }} /></label>
+    </header>
+    {error && <div className="oh-alert" role="alert">{error}</div>}
+    {message && <p className="sp-message" role="status"><Check size={15} aria-hidden="true" />{message}</p>}
+    <section className="oh-pulse oc-pulse" aria-labelledby="sp-team-pulse">
+      <header><h3 id="sp-team-pulse">نبض الشهر</h3><p>مجموع الصفقات التي حُدد صاحبها. بقية المبيعات تظهر في «دون صاحب صفقة».</p></header>
+      <div>
+        <HomeMetric icon={Target} label="هدف الفريق" value={planAmount(monthTarget)} suffix="ر.س" note={`مجموع أهداف ${columns.filter((email) => memberTarget(email) > 0).length} من الفريق`} tone="brand" />
+        <HomeMetric icon={BadgeDollarSign} label="المحقق" value={planAmount(data.summary.achieved)} suffix="ر.س" note={monthTarget ? `${sharePct(data.summary.achieved, monthTarget)}% من الهدف · عدد الصفقات ${data.summary.deals}` : `عدد الصفقات ${data.summary.deals}`} tone="success" />
+        <HomeMetric icon={ReceiptText} label="بانتظار المالية" value={planAmount(data.summary.pending)} suffix="ر.س" note="يدخل في المحقق بعد الاعتماد" tone="neutral" />
+        <HomeMetric icon={UsersRound} label="دون صاحب صفقة" value={planAmount(data.unassigned.achieved + data.unassigned.pending)} suffix="ر.س" note={unassigned.length ? "اضغط لتحديد من أتمم كل صفقة" : "كل صفقات الشهر لها صاحب"} tone={unassigned.length ? "attention" : "neutral"} onClick={unassigned.length ? () => { setDealFilter("دون صاحب"); document.getElementById("sp-deals-title")?.scrollIntoView({ block: "center" }); } : undefined} />
+      </div>
+    </section>
+    <section className="oh-panel sp-panel" aria-labelledby="sp-plan-title">
+      <header className="oh-panel-head"><span className="oh-icon"><ChartNoAxesCombined size={18} /></span><div><h3 id="sp-plan-title">الهدف حسب البرنامج والموظف</h3><p>{draft ? "أدخل المبالغ بالريال بدون ضريبة. اترك الخانة فارغة إذا لم يكن لها هدف." : "في كل خانة: المحقق من الهدف."}</p></div>
+        <div className="sp-actions">{draft ? <><button type="button" className="oh-btn primary" disabled={saving} onClick={() => void save()}>{saving ? "جارٍ الحفظ…" : "حفظ الأهداف"}</button><button type="button" className="oh-btn" disabled={saving} onClick={() => { setDraft(null); setMessage(""); setError(""); }}>إلغاء</button></> : <><button type="button" className="oh-btn" disabled={saving} onClick={() => void copyPrevious()}>نسخ أهداف الشهر الماضي</button><button type="button" className="oh-btn primary" onClick={() => { setDraft(draftOf(data)); setMessage(""); }}>تعديل الأهداف</button></>}</div></header>
+      {draft && addable.length > 0 && <div className="sp-add"><label className="cu-select"><span>إضافة موظف للخطة</span><select value="" onChange={(event) => { const email = event.target.value; if (email) setDraft({ ...draft, members: { ...draft.members, [email]: {} } }); }}><option value="">اختر</option>{addable.map((person) => <option key={person.email} value={person.email}>{person.name}</option>)}</select></label></div>}
+      {columns.length ? <div className="sp-table"><table>
+        <thead><tr><th scope="col">البرنامج</th>{columns.map((email) => <th scope="col" key={email}>{nameOf(email)}{draft && <button type="button" aria-label={`حذف أهداف ${nameOf(email)}`} onClick={() => setDraft({ ...draft, members: Object.fromEntries(Object.entries(draft.members).filter(([key]) => key !== email)) })}><X size={13} /></button>}</th>)}<th scope="col">المجموع</th></tr></thead>
+        <tbody>{products.map((product) => { const target = columns.reduce((sum, email) => sum + targetOf(email, product.key), 0), achieved = columns.reduce((sum, email) => sum + achievedOf(email, product.key), 0); return <tr key={product.key}><th scope="row">{product.label}</th>{columns.map((email) => <td key={email}>{draft ? <input type="number" min="0" step="any" inputMode="decimal" aria-label={`هدف ${nameOf(email)} في ${product.label}`} value={draft.members[email][product.key] || ""} onChange={(event) => setDraft({ ...draft, members: { ...draft.members, [email]: { ...draft.members[email], [product.key]: event.target.value } } })} /> : <PlanCell value={achievedOf(email, product.key)} target={targetOf(email, product.key)} />}</td>)}<td>{draft ? <b>{planAmount(target)}</b> : <PlanCell value={achieved} target={target} />}</td></tr>; })}</tbody>
+        <tfoot><tr><th scope="row">المجموع</th>{columns.map((email) => <td key={email}>{draft ? <b>{planAmount(memberTarget(email))}</b> : <PlanCell value={member(email)?.summary.achieved || 0} target={memberTarget(email)} />}</td>)}<td>{draft ? <b>{planAmount(monthTarget)}</b> : <PlanCell value={data.summary.achieved} target={monthTarget} />}</td></tr></tfoot>
+      </table></div> : <div className="oh-empty">{draft ? "أضف موظفًا لبدء الخطة." : "لا توجد أهداف ولا صفقات محددة الصاحب لهذا الشهر. اضغط «تعديل الأهداف» للبدء."}</div>}
+    </section>
+    <section className="oh-panel sp-panel" aria-labelledby="sp-weeks-title">
+      <header className="oh-panel-head"><span className="oh-icon"><CalendarDays size={18} /></span><div><h3 id="sp-weeks-title">الهدف الأسبوعي للفريق</h3><p>الأسبوع من الأحد إلى السبت، والأول يبدأ من أول يوم في الشهر.</p></div></header>
+      <div className="sp-weeks">{weeks.map((week, index) => draft ? <label key={week.start}><span>الأسبوع {weekNames[index]}<small>{week.start}–{week.end}</small></span><input type="number" min="0" step="any" inputMode="decimal" value={draft.weeks[index]} onChange={(event) => setDraft({ ...draft, weeks: draft.weeks.map((value, position) => position === index ? event.target.value : value) })} /></label> : <PlanBar key={week.start} label={`الأسبوع ${weekNames[index]}`} hint={`${week.start}–${week.end}`} value={data.summary.weeks[index]} target={data.weekTargets[index]} />)}</div>
+      {weekTotal > 0 && Math.round(weekTotal) !== Math.round(monthTarget) && <p className="oh-footnote"><Info size={14} aria-hidden="true" />مجموع الأسابيع {planAmount(weekTotal)} ر.س، ومجموع أهداف الموظفين {planAmount(monthTarget)} ر.س.</p>}
+    </section>
+    <section className="oh-panel sp-panel" aria-labelledby="sp-deals-title">
+      <header className="oh-panel-head"><span className="oh-icon"><ReceiptText size={18} /></span><div><h3 id="sp-deals-title">صفقات الشهر</h3><p>الصفقة تُحسب في هدف من أتممها. أي تغيير هنا يُحفظ في سجل الإجراءات.</p></div><label className="cu-select"><span>عرض</span><select value={dealFilter} onChange={(event) => setDealFilter(event.target.value)}><option value="الكل">كل الصفقات ({data.deals.length})</option><option value="دون صاحب">دون صاحب ({unassigned.length})</option>{data.members.map((item) => <option key={item.email} value={item.email}>{item.name}</option>)}</select></label></header>
+      {shownDeals.length ? <ul className="sp-deal-list">{shownDeals.map((deal, index) => <li key={`${deal.orderId}-${index}`}>
+        <span><b>{deal.customer}</b><small><bdi>{deal.orderNumber}</bdi> · <bdi dir="rtl">{productLabel(deal.product)}</bdi> · <time dir="ltr">{deal.day}</time></small></span>
+        <span><strong><bdi dir="ltr">{planAmount(withoutVat(deal.amount))}</bdi> ر.س</strong><em className={`cu-status ${deal.amount < 0 ? "danger" : deal.pending ? "warning" : "success"}`}>{deal.amount < 0 ? "استرداد" : deal.pending ? "بانتظار المالية" : "معتمدة"}</em></span>
+        <label><span>أتمم الصفقة</span><select disabled={saving} value={deal.closedBy} onChange={(event) => void assign(deal, { closedBy: event.target.value })}><option value="" disabled>غير محدد</option>{optionsFor(deal.closedBy).map((person) => <option key={person.email} value={person.email}>{person.name}</option>)}</select></label>
+        <label><span>سلّم العميل</span><select disabled={saving || !deal.closedBy} value={deal.deliveredBy} onChange={(event) => void assign(deal, { deliveredBy: event.target.value })}><option value="">غير محدد</option>{optionsFor(deal.deliveredBy).map((person) => <option key={person.email} value={person.email}>{person.name}</option>)}</select></label>
+      </li>)}</ul> : <div className="oh-empty">لا توجد صفقات في هذا العرض.</div>}
+    </section>
+  </div>;
+}
+function PlanCell({ value, target }: { value: number; target: number }) {
+  if (!value && !target) return <span className="sp-none">—</span>;
+  return <><b>{planAmount(value)}</b>{target > 0 ? <small>من {planAmount(target)} · {sharePct(value, target)}%</small> : <small>دون هدف</small>}</>;
+}
 function ExistingCustomerAlert({ matches, name, phone, email }: { matches: ExistingCustomer[]; name: string; phone: string; email: string }) {
   const [file, other] = matches;
   if (!file) return null;
