@@ -53,15 +53,8 @@
 
 ## Where we stopped (2026-12-03): start here next
 
-- **Live = `main` = `67addc2`:** the 1 December features (custom discount, sales note, installment split). They were
-  first deployed straight from another machine and reached GitHub on 2026-12-03.
-- **On `feature/sales-targets`, not pushed (pushing releases it):**
-  - Sales targets per person ([SALES-TARGETS.md](SALES-TARGETS.md)), with the steps to do after the release. Weeks
-    become Sunday to Saturday.
-  - The 1 December features merged in.
-  - The 17 November features restored: editing a contract total, and finance editing programme prices. They were
-    deployed without a commit, and the 1 December deployment erased them from the live site. Editing the total now
-    keeps the parts of a split installment.
+- **Live = `main` = `design/phase-0-shell`.** Last release: sales targets (see below). Nothing is waiting on a branch.
+- **After the release:** do the steps at the end of [SALES-TARGETS.md](SALES-TARGETS.md).
 - **Never deploy from a machine with `wrangler deploy`.** Commit and push instead; a push deploys. A direct deployment
   replaces the whole site with that machine's code, and this has already lost features once.
 - **This repository is public.** Never commit customer data, staff targets, or the pricing and revenue sheets.
@@ -79,6 +72,22 @@
 - **Next phases:** 6 (Programs/Users/Control/Reports), 7 (clean-up). Small items: registration's
   default purchase date still uses the device date, and «انتقائية الطعام» has no list price yet.
 - **Remember:** every push to GitHub (any branch) deploys to production. Ask before pushing.
+
+## Released: sales targets, with the November and December features (2026-12-03, at the user's request)
+
+- `feature/sales-targets` fast-forwarded into `main` (`67addc2` → this commit) and pushed. It deploys automatically.
+- Carries:
+  - `b2bdbd2`: who closed and who delivered each deal, targets per person, the sellers' and managers' boards, a list of
+    recorded courses, and Sunday-to-Saturday weeks. See [SALES-TARGETS.md](SALES-TARGETS.md).
+  - `872fd1e`: the 1 December features merged in (custom discount, sales note, installment split). Already live.
+  - `e568e21`: the 17 November features restored (editing a contract total, finance editing programme prices).
+- **Data:** two nullable columns on `orders` (`closed_by_email`, `delivered_by_email`) and the table `sales_targets`, added
+  on first use. No existing row changes.
+- **Rollback** to the version live before this release (`e5d31558`, deployed 09:21:04 UTC on 2026-12-03):
+  `npx wrangler rollback e5d31558-b1cd-4dd0-8eb7-f50b478b7040 --config wrangler.deploy.jsonc`.
+  The login covers two Cloudflare accounts, so set `CLOUDFLARE_ACCOUNT_ID=3a164fef98ab20f79128b3b8136a6549` first.
+  The old code ignores the new columns and table. Targets and sellers already saved stay and return with the next
+  release; orders registered during a rollback have no seller and need assigning.
 
 ## Released: the finance role's permissions (2026-11-05, at the user's request)
 
